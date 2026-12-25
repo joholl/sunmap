@@ -60,6 +60,9 @@ impl Block {
 }
 type Sicht = ([[f32; 4]; 4], [f32; 3], [f32; 4], u32);
 pub struct Grafik {
+    monumente: std::collections::HashMap<usize, Texture>,
+    leer: Texture,
+    masken_neu: bool,
     parameter: Buffer,
     grenzen: Buffer,
     skala_neu: bool,
@@ -260,6 +263,9 @@ impl Grafik {
             cache: None,
         });
         Self {
+            monumente: Default::default(),
+            leer: Self::maske(geraet, 1),
+            masken_neu: false,
             parameter,
             grenzen: puffer(geraet, 8, BufferUsages::STORAGE | BufferUsages::COPY_SRC),
             skala_neu: false,
@@ -301,10 +307,11 @@ impl CallbackTrait for Auftrag {
             }
         }
         let mut neu_geladen = Vec::new();
-        if gpu
-            .speicher
-            .as_ref()
-            .is_none_or(|speicher| !Arc::ptr_eq(&speicher.wolke, &self.wolke))
+        if gpu.masken_neu
+            || gpu
+                .speicher
+                .as_ref()
+                .is_none_or(|speicher| !Arc::ptr_eq(&speicher.wolke, &self.wolke))
         {
             if self.bild.lod[0] == 0. || self.bild.optionen[1] < 4 {
                 gpu.sicht = None;
@@ -353,9 +360,14 @@ impl CallbackTrait for Auftrag {
                 if let Some(mut block) =
                     alt.filter(|block| block.fein == fein && block.anzahl == teil.len() as u32)
                 {
-                    if block.textur.width() != seite {
-                        block.zeichnen =
-                            gpu.zeichengruppe(geraet, &block.punkte, &block.stunden, &textur);
+                    if gpu.masken_neu || block.textur.width() != seite {
+                        block.zeichnen = gpu.zeichengruppe(
+                            geraet,
+                            kachel.id,
+                            &block.punkte,
+                            &block.stunden,
+                            &textur,
+                        );
                         block.textur = textur;
                     }
                     bloecke.push(block);
@@ -414,7 +426,7 @@ impl CallbackTrait for Auftrag {
                         },
                     ],
                 });
-                let zeichnen = gpu.zeichengruppe(geraet, &punkte, &stunden, &textur);
+                let zeichnen = gpu.zeichengruppe(geraet, kachel.id, &punkte, &stunden, &textur);
                 bloecke.push(Block {
                     id: kachel.id,
                     hoehen: teil
@@ -444,6 +456,7 @@ impl CallbackTrait for Auftrag {
                 bloecke,
             });
         }
+        gpu.masken_neu = false;
         let speicher = gpu.speicher.as_ref().unwrap();
         if self.neu {
             for block in speicher.bloecke.iter().filter(|block| block.fein) {
@@ -541,14 +554,57 @@ impl CallbackTrait for Auftrag {
 }
 
 impl Grafik {
+    fn maske(geraet: &Device, seite: u32) -> Texture {
+        geraet.create_texture(&TextureDescriptor {
+            label: Some("Monumente"),
+            size: Extent3d {
+                width: seite,
+                height: seite,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::R8Uint,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: &[],
+        })
+    }
+
+    pub fn monumente(&mut self, geraet: &Device, queue: &Queue, id: usize, daten: &[u8]) {
+        if daten.is_empty() {
+            self.masken_neu |= self.monumente.remove(&id).is_some();
+        } else {
+            let seite = (daten.len() as u32).isqrt();
+            let maske = Self::maske(geraet, seite);
+            queue.write_texture(
+                maske.as_image_copy(),
+                daten,
+                TexelCopyBufferLayout {
+                    bytes_per_row: Some(seite),
+                    ..Default::default()
+                },
+                maske.size(),
+            );
+            self.monumente.insert(id, maske);
+            self.masken_neu = true;
+        }
+    }
+
     fn zeichengruppe(
         &self,
         geraet: &Device,
+        id: usize,
         punkte: &Buffer,
         stunden: &Buffer,
         textur: &Texture,
     ) -> BindGroup {
         let ansicht = textur.create_view(&Default::default());
+        let maske = self
+            .monumente
+            .get(&id)
+            .unwrap_or(&self.leer)
+            .create_view(&Default::default());
         geraet.create_bind_group(&BindGroupDescriptor {
             label: None,
             layout: &self.zeichnen.get_bind_group_layout(0),
@@ -572,6 +628,10 @@ impl Grafik {
                 BindGroupEntry {
                     binding: 9,
                     resource: self.grenzen.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 10,
+                    resource: BindingResource::TextureView(&maske),
                 },
             ],
         })
@@ -617,13 +677,13 @@ fn farben_und_modi_gpu() {
         vec![crate::daten::Kachel {
             id: 0,
             fein: true,
-            punkte: Arc::new(vec![[0., 0., 2.]]),
+            punkte: Arc::new(vec![[0., 0., 6.]]),
             luftbild: Some(Arc::new([20, 80, 160, 255].repeat(4))),
         }],
         String::new(),
     );
-    let lesen = puffer(&geraet, 48, BufferUsages::MAP_READ);
-    for (reihe, (modus, energie)) in [(0, true), (1, true), (2, false), (2, true)]
+    let lesen = puffer(&geraet, 60, BufferUsages::MAP_READ);
+    for (reihe, (modus, energie)) in [(0, true), (1, true), (2, false), (2, true), (0, true)]
         .into_iter()
         .enumerate()
     {
@@ -635,6 +695,15 @@ fn farben_und_modi_gpu() {
             bild.kamera = glam::Mat4::IDENTITY.to_cols_array_2d();
             bild.pixel = [1., 1., 1., 1.];
             bild.optionen = [0, farbe.shader(modus, energie), 0, u32::MAX];
+            if reihe == 4 {
+                let grafik = res.get_mut::<Grafik>().unwrap();
+                if spalte == 0 {
+                    grafik.monumente(&geraet, &queue, 0, &[1; 4]);
+                } else if spalte == 2 {
+                    grafik.monumente(&geraet, &queue, 0, &[]);
+                }
+                bild.optionen[0] = u32::from(spalte != 1);
+            }
             let auftrag = Auftrag {
                 bild,
                 wolke: wolke.clone(),
@@ -697,6 +766,9 @@ fn farben_und_modi_gpu() {
     let daten = lesen.slice(..).get_mapped_range();
     let pixel = bytemuck::cast_slice::<u8, [u8; 4]>(&daten);
     assert_eq!(pixel[0], [20, 80, 160, 255]);
+    assert_eq!(pixel[12], [126, 122, 97, 255]);
+    assert_eq!(pixel[13], pixel[1]);
+    assert_eq!(pixel[14], pixel[2]);
     for (reihe, anteil) in [(3, 0.84), (6, 0.32), (9, 0.32)] {
         for spalte in 1..3 {
             for kanal in 0..3 {

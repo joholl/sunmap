@@ -1,5 +1,26 @@
-import init, { anzeigen, erweitern, mitte } from './sunmap.js';
 import { lesen } from './speicher.js';
+
+const version = new URL(import.meta.url).search || '?v=monumente1';
+
+function monumenteVorbereiten(ost,nord,zeichnen) {
+    let gebiet, laedt = false, status = '';
+    globalThis.denkmalMasken = () => [];
+    globalThis.denkmalInfo = () => '';
+    globalThis.denkmalStatus = () => status;
+    globalThis.denkmalGebiet = ids => {
+        gebiet = ids.slice();
+        if (!gebiet.length || laedt) return;
+        laedt = true;
+        status = 'Lade Monumente …';
+        import('./monumente.js' + version).then(({monumente}) => {
+            monumente(ost,nord,zeichnen);
+            globalThis.denkmalGebiet(gebiet);
+        }).catch(() => {
+            status = 'Monumente nicht verfügbar. Bitte Seite neu laden.';
+            zeichnen();
+        });
+    };
+}
 
 const bilder = new Map();
 let bildBytes = 0;
@@ -101,10 +122,12 @@ export async function starten({id:bezug,ost,nord,lat,lon,zielX,zielY,kilometer})
         const punkte = start === anzahl ? new Uint8Array() : punktdaten(id,index,anzahl,start);
         return Promise.all([punkte,bildseite ? ausschnitt(id,index,bildseite) : null]);
     };
-    await init();
+    const {default:init, anzeigen, erweitern, mitte, neu_zeichnen} = await import('./sunmap.js' + version);
+    await init({module_or_path:new URL('./sunmap_bg.wasm' + version,import.meta.url)});
+    monumenteVorbereiten(ost,nord,neu_zeichnen);
     erweitern(kilometer);
     await anzeigen(document.querySelector('#karte'),`UTM 32 · ${ost} / ${nord}`,lat,lon,hoehe,zielX-ost*1000,zielY-nord*1000);
     return {erweitern, mitte};
 }
 
-window.starten = starten;
+window.starten ??= starten;

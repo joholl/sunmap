@@ -160,6 +160,25 @@ pub fn laedt() -> bool {
     LAEDT.get()
 }
 
+#[wasm_bindgen]
+pub fn neu_zeichnen() {
+    if let Some(ctx) = KONTEXT.get() {
+        ctx.request_repaint();
+    }
+}
+
+pub fn denkmal_info(messung: Option<&crate::messung::Messung>) -> String {
+    let Some((id, ort)) = messung.and_then(|wert| wert.gebaeude) else {
+        return denkmal_treffer(-1., 0, 0);
+    };
+    let [ost, nord] = [ort.x, ort.y].map(|wert| (wert * 1000.).round() as i32);
+    denkmal_treffer(
+        id as f64,
+        (ost - daten::WEST).rem_euclid(100000),
+        (nord - daten::SUED).rem_euclid(100000),
+    )
+}
+
 impl Lader {
     fn zeigen(&self, plan: &[(usize, usize)], meldung: &str) {
         let cache = self.cache.borrow();
@@ -366,6 +385,14 @@ impl Lader {
 
 #[wasm_bindgen]
 extern "C" {
+    #[wasm_bindgen(js_name = denkmalGebiet)]
+    pub fn denkmal_gebiet(ids: &[u32]);
+    #[wasm_bindgen(js_name = denkmalMasken)]
+    pub fn denkmal_masken() -> js_sys::Array;
+    #[wasm_bindgen(js_name = denkmalStatus)]
+    pub fn denkmal_status() -> String;
+    #[wasm_bindgen(js_name = denkmalInfo)]
+    fn denkmal_treffer(id: f64, ost: i32, nord: i32) -> String;
     pub fn touchgeraet() -> bool;
     pub fn neu_laden();
     #[wasm_bindgen(catch)]

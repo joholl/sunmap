@@ -185,14 +185,21 @@ async function oeffnen(fokus,signal) {
     viewer = null;
     ergaenzen = false;
     const geladen = new Promise((fertig,fehler) => {
-        rahmen.onload = fertig;
+        rahmen.onload = () => {
+            if (rahmen.contentWindow.location.href === 'about:blank') return;
+            if (typeof rahmen.contentWindow.starten !== 'function') {
+                fehler(new Error('3D-Ansicht konnte nicht geladen werden. Bitte Seite neu laden.'));
+                return;
+            }
+            fertig();
+        };
         rahmen.onerror = () => fehler(new Error('3D-Ansicht nicht erreichbar.'));
     });
     const abbruch = new Promise((_,fehler) => signal.addEventListener('abort',()=>{
         rahmen.src='about:blank';
         fehler(signal.reason);
     },{once:true}));
-    rahmen.src = './viewer.html';
+    rahmen.src = './viewer.html?v=monumente1';
     try {
         await Promise.race([geladen,abbruch]);
         signal.throwIfAborted();

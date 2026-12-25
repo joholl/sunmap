@@ -18,6 +18,7 @@ struct Zeichenbefehl { ecken:u32, anzahl:atomic<u32>, start:u32, basis:u32 }
 @group(0) @binding(7) var luftbild: texture_2d<f32>;
 @group(0) @binding(8) var<storage,read_write> grenzen: array<atomic<u32>,2>;
 @group(0) @binding(9) var<storage,read> skalaHoehe: vec2u;
+@group(0) @binding(10) var monumente: texture_2d<u32>;
 const nullpunkt=4194304u;
 
 fn position(punkt:Punkt) -> vec4<f32> {
@@ -87,7 +88,22 @@ fn auslesen(@builtin(global_invocation_id) id:vec3u){
     if(oben>atomicLoad(&grenzen[1])){atomicMax(&grenzen[1],oben);}
     liste[atomicAdd(&befehl.anzahl,1u)]=id.x;
 }
+fn bildpixel(ort:vec2f,seite:u32)->vec2i {
+    let lokal=vec2i(round(ort*1000.))+vec2i(1739100,1467800);
+    let mm=vec2u((lokal%vec2i(100000)+vec2i(100000))%vec2i(100000));
+    let pixel=(mm*seite)/100000u;
+    return vec2i(i32(pixel.x),i32(seite-1u-pixel.y));
+}
 struct Ausgabe { @builtin(position) ort:vec4f, @location(0) farbe:vec3f }
+fn hervorheben(aus:Ausgabe,ort:vec4f)->Ausgabe {
+    if(bild.optionen.x!=0u && ort.w==6.){
+        let seite=textureDimensions(monumente).x;
+        if(seite>1u && textureLoad(monumente,bildpixel(ort.xy,seite),0).r!=0u){
+            return Ausgabe(aus.ort,mix(aus.farbe,vec3f(1.,.68,.08),.45));
+        }
+    }
+    return aus;
+}
 @vertex fn zeichnen(@builtin(vertex_index) ecke:u32,
     @location(0) nummer:u32)->Ausgabe {
     let ort=position(punkte[nummer]);
@@ -111,16 +127,13 @@ struct Ausgabe { @builtin(position) ort:vec4f, @location(0) farbe:vec3f }
     }else if(palette==1u){
         let seite=textureDimensions(luftbild).x;
         if(seite>1u){
-            let lokal=vec2i(round(ort.xy*1000.))+vec2i(1739100,1467800);
-            let mm=vec2u((lokal%vec2i(100000)+vec2i(100000))%vec2i(100000));
-            let pixel=(mm*seite)/100000u;
-            aus.farbe=textureLoad(luftbild,vec2i(i32(pixel.x),i32(seite-1u-pixel.y)),0).rgb;
+            aus.farbe=textureLoad(luftbild,bildpixel(ort.xy,seite),0).rgb;
         }
     }
-    if(modus==0u || bild.lod.y>0.){return aus;}
+    if(modus==0u || bild.lod.y>0.){return hervorheben(aus,ort);}
     if(!fein){
         aus.farbe=mix(aus.farbe,vec3f(.32),.64);
-        return aus;
+        return hervorheben(aus,ort);
     }
     let dauer=select(ergebnis[nummer].x,ergebnis[nummer].y,modus==3u);
     if(modus==1u){
@@ -132,6 +145,6 @@ struct Ausgabe { @builtin(position) ort:vec4f, @location(0) farbe:vec3f }
         let analyse=mix(skala[u32(anteil)],skala[u32(anteil)+1u],fract(anteil));
         aus.farbe=mix(aus.farbe,analyse,.68);
     }
-    return aus;
+    return hervorheben(aus,ort);
 }
 @fragment fn farbe(eingabe:Ausgabe)->@location(0) vec4f {return vec4f(eingabe.farbe,1.);}

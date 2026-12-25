@@ -211,6 +211,9 @@ impl Kamera {
 }
 
 struct Sunmap {
+    monumente: bool,
+    denkmal: String,
+    denkmal_status: String,
     touch: touch::Gesten,
     mobil: bool,
     menue: bool,
@@ -441,6 +444,9 @@ impl Sunmap {
         let proben = sonne::proben(&tage);
         let karte = jahresbild(ctx, &tage, &proben, None);
         Self {
+            monumente: false,
+            denkmal: String::new(),
+            denkmal_status: String::new(),
             menue: false,
             touch: Default::default(),
             mobil: false,
@@ -668,6 +674,11 @@ impl Sunmap {
         } else {
             ui.vertical(modi);
         }
+        ui.checkbox(&mut self.monumente, "Monumente")
+            .on_hover_text("Baudenkmäler des Bayerischen Landesamts für Denkmalpflege");
+        if self.monumente && !self.denkmal_status.is_empty() {
+            ui.small(&self.denkmal_status);
+        }
         if !self.meldung.is_empty() {
             ui.colored_label(GOLD, &self.meldung);
             if ui.button("Erneut laden").clicked() {
@@ -752,12 +763,28 @@ impl Sunmap {
         Rect::from_min_max(bild.min, pos2(bild.right(), pos.y))
     }
 
+    fn denkmal_anzeigen(ui: &mut egui::Ui, text: &str) {
+        ui.set_max_width(234.);
+        egui::ScrollArea::vertical()
+            .id_salt("denkmal")
+            .max_height(150.)
+            .show(ui, |ui| {
+                let mut zeilen = text.lines();
+                ui.colored_label(GOLD, zeilen.next().unwrap_or_default());
+                for zeile in zeilen {
+                    ui.label(zeile);
+                }
+            });
+    }
+
     fn einstellungen(&mut self, ui: &mut egui::Ui) {
         if !self.mobil {
             ui.allocate_ui(Vec2::new(234., 150.), |ui| {
                 ui.set_min_height(150.);
                 ui.spacing_mut().item_spacing.y = 3.;
-                if let Some(messung) = &self.messung {
+                if self.monumente && !self.denkmal.is_empty() {
+                    Self::denkmal_anzeigen(ui, &self.denkmal);
+                } else if let Some(messung) = &self.messung {
                     messung.anzeigen(ui, self.werte);
                     if self.wahl.modus == 2 && self.fortschritt < self.richtungen.len() {
                         ui.small(format!(
@@ -938,7 +965,10 @@ impl eframe::App for Sunmap {
                 Err(_) => self.lesen = None,
             }
         }
-        if let Some(wolke) = self.lader.ausgabe.take() {
+        let neue_wolke = self.lader.ausgabe.take();
+        let gebiet_neu = neue_wolke.is_some();
+        let vorher = self.monumente;
+        if let Some(wolke) = neue_wolke {
             self.meldung = wolke.meldung.clone();
             let gleiche_details = self
                 .wolke
@@ -969,6 +999,38 @@ impl eframe::App for Sunmap {
                 .show(ctx, |ui| self.bedienung(ui));
             format
         };
+        if vorher != self.monumente || (self.monumente && gebiet_neu) {
+            let mut ids = Vec::new();
+            if self.monumente {
+                if let Some(wolke) = &self.wolke {
+                    ids.extend(wolke.kacheln.iter().map(|teil| teil.id as u32));
+                }
+            } else {
+                web::denkmal_info(None);
+                self.denkmal.clear();
+            }
+            web::denkmal_gebiet(&ids);
+        }
+        if self.monumente || vorher {
+            let masken = web::denkmal_masken();
+            if masken.length() > 0 {
+                let mut renderer = gpu.renderer.write();
+                let grafik = renderer
+                    .callback_resources
+                    .get_mut::<gpu::Grafik>()
+                    .unwrap();
+                for index in (0..masken.length()).step_by(2) {
+                    let id = masken.get(index).as_f64().unwrap() as usize;
+                    let daten = js_sys::Uint8Array::new(&masken.get(index + 1)).to_vec();
+                    grafik.monumente(&gpu.device, &gpu.queue, id, &daten);
+                }
+            }
+            let status = web::denkmal_status();
+            if self.denkmal_status != status {
+                self.denkmal_status = status;
+                ctx.request_repaint();
+            }
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(Color32::from_rgb(9, 15, 18)))
             .show(ctx, |ui| {
@@ -1086,7 +1148,7 @@ impl eframe::App for Sunmap {
                     licht: [0.; 4],
                     lod: [budget.zeichnen, f32::from(ohne_details), self.groesse, 0.],
                     optionen: [
-                        0,
+                        u32::from(self.monumente),
                         self.farbe.shader(self.wahl.modus, self.energie),
                         0,
                         self.wahl.filter,
@@ -1111,17 +1173,31 @@ impl eframe::App for Sunmap {
                 let ort = maus.map(|maus| (maus, feld, matrix));
                 let ort = ort.filter(|_| !web::laedt());
                 let ort = ort.filter(|_| !wartet);
-                if neu || ort != self.messort {
+                if neu || vorher != self.monumente || ort != self.messort {
                     self.messort = ort;
                     self.lesen = None;
                     self.werte = None;
                     self.messung = ort.and_then(|(maus, _, _)| {
-                        messung::Messung::suchen(&wolke, matrix, feld, maus, self.wahl.filter)
+                        messung::Messung::suchen(
+                            &wolke,
+                            matrix,
+                            feld,
+                            maus,
+                            self.wahl.filter,
+                            self.monumente,
+                        )
                     });
                     ctx.request_repaint();
                 }
                 if antwort.hovered() {
                     ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
+                }
+                if self.monumente && (self.mobil || antwort.hovered() || gebiet_neu) {
+                    let info = web::denkmal_info(self.messung.as_ref());
+                    if info != self.denkmal {
+                        self.denkmal = info;
+                        ctx.request_repaint();
+                    }
                 }
                 if let Some(messung) = &self.messung {
                     messung.markieren(ui.painter(), matrix, feld);
@@ -1151,7 +1227,13 @@ impl eframe::App for Sunmap {
                                     .corner_radius(6.)
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
-                                            ui.vertical(|ui| messung.anzeigen(ui, self.werte));
+                                            ui.vertical(|ui| {
+                                                if self.denkmal.is_empty() {
+                                                    messung.anzeigen(ui, self.werte);
+                                                } else {
+                                                    Self::denkmal_anzeigen(ui, &self.denkmal);
+                                                }
+                                            });
                                             if ui
                                                 .add_sized([44., 44.], egui::Button::new("×"))
                                                 .on_hover_text("Messung schließen")
@@ -1165,6 +1247,10 @@ impl eframe::App for Sunmap {
                     }
                     if self.wahl.modus == 2
                         && !ohne_details
+                        && messung
+                            .punkte
+                            .iter()
+                            .all(|&(block, _)| wolke.kacheln[block].fein)
                         && ende == self.richtungen.len()
                         && self.werte.is_none()
                         && self.lesen.is_none()
@@ -1208,6 +1294,9 @@ impl eframe::App for Sunmap {
                     };
                     let mut text =
                         format!("© Bayerische Vermessungsverwaltung · {daten} · CC BY 4.0");
+                    if self.monumente {
+                        text.push_str(" · Monumente © BLfD");
+                    }
                     if fehlt {
                         text.push_str("\nLuftbild fehlt · Ersatz: Höhe");
                     }
@@ -1497,7 +1586,16 @@ fn projektionen() {
             breite: 100.,
             meldung: String::new(),
         };
-        let treffer = messung::Messung::suchen(&wolke, matrix, feld, maus, u32::MAX).unwrap();
+        let treffer =
+            messung::Messung::suchen(&wolke, matrix, feld, maus, u32::MAX, false).unwrap();
         assert_eq!(treffer.punkte, vec![(0, 0)]);
+        assert!(treffer.gebaeude.is_none());
+        let mut umfeld = wolke;
+        umfeld.kacheln[0].fein = false;
+        umfeld.kacheln[0].punkte = Arc::new(vec![[punkt.x, punkt.y, 96006.]]);
+        let treffer =
+            messung::Messung::suchen(&umfeld, matrix, feld, maus, u32::MAX, true).unwrap();
+        assert_eq!(treffer.gebaeude.unwrap().0, umfeld.kacheln[0].id);
+        assert_eq!(treffer.punkte.len(), 1);
     }
 }

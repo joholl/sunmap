@@ -13,6 +13,7 @@ struct Treffer {
 
 pub struct Messung {
     pub punkte: Vec<(usize, usize)>,
+    pub gebaeude: Option<(usize, Vec3)>,
     mitte: Vec3,
     quer: Vec3,
     hoch: Vec3,
@@ -45,6 +46,7 @@ impl Messung {
         feld: Rect,
         maus: Pos2,
         filter: u32,
+        umfeld: bool,
     ) -> Option<Self> {
         let relativ = maus - feld.center();
         let invers = kamera.as_dmat4().inverse();
@@ -63,7 +65,7 @@ impl Messung {
             .kacheln
             .iter()
             .enumerate()
-            .filter(|(_, teil)| wolke.fein == 0 || teil.fein)
+            .filter(|(_, teil)| umfeld || wolke.fein == 0 || teil.fein)
             .flat_map(|(block, teil)| {
                 let [ost, nord] = ecke(teil.id).map(|wert| wert + 50.);
                 let nah = ((ost - start.x) * blick.y - (nord - start.y) * blick.x).abs()
@@ -150,6 +152,7 @@ impl Messung {
         });
         Some(Self {
             punkte,
+            gebaeude: (anker.klasse == 6).then(|| (wolke.kacheln[anker.block].id, anker.ort)),
             mitte,
             quer,
             hoch,
