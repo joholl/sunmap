@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sunmap · Bayern</title>
+<link rel="stylesheet" href="ol.css">
+<link rel="stylesheet" href="karte.css">
+<script src="proj4.js" defer></script>
+<script src="ol.js" defer></script>
+<script src="lucide.js" defer></script>
+<script type="module" src="karte.js"></script>
+<body>
+<main id="plan" tabindex="0" aria-label="Gebiet auswählen"></main>
+<header><strong><i data-lucide="sunrise"></i>Sunmap</strong>
+    <button id="strasse" aria-pressed="true">Karte</button><button id="foto" aria-pressed="false">Luftbild</button>
+</header>
+<aside>
+    <button id="heim" title="Reutern und Welden"><i data-lucide="house"></i></button>
+    <button id="lokal" title="Gespeicherte Gebiete" disabled><i data-lucide="hard-drive"></i></button>
+    <button id="plus" title="Vergrößern"><i data-lucide="plus"></i></button>
+    <button id="minus" title="Verkleinern"><i data-lucide="minus"></i></button>
+</aside>
+<section>
+    <div id="auswahl">
+        <div><strong id="anzahl">Gebiet auswählen</strong><small id="menge"></small></div>
+        <button id="leeren" title="Auswahl aufheben" hidden><i data-lucide="x"></i></button>
+        <button id="laden" class="aktion" disabled><i data-lucide="download"></i><span>Herunterladen</span></button>
+    </div>
+    <div id="fortschritt" hidden aria-live="polite"><div><strong id="phase"></strong><small id="detail"></small><progress max="100"></progress></div>
+        <button id="abbruch" title="Abbrechen"><i data-lucide="x"></i></button></div>
+    <p role="alert" hidden></p>
+</section>
+<iframe hidden title="Sunmap 3D"></iframe>
+<nav hidden><button id="wechsel"><i data-lucide="map"></i>2D-Karte</button><button id="ergaenzen" title="Weitere Kacheln herunterladen"><i data-lucide="download"></i></button></nav>
+<footer>Laserscan und DOP20 © Bayerische Vermessungsverwaltung · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></footer>
+</body>
+</html>

@@ -1,0 +1,54 @@
+name: Sunmap auf GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Rust und WebAssembly einrichten
+        run: rustup toolchain install 1.94.0 --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown
+      - name: Format und Browsercode prüfen
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
+      - name: Plattformunabhängige Tests ausführen
+        run: 'cargo test --locked -- --skip daten::reutern --skip gpu::'
+      - name: Web-Bindings installieren
+        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - name: Statische Website bauen
+        shell: pwsh
+        run: ./web.ps1
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          path: target/site
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Website veröffentlichen
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,34 @@
+* {box-sizing:border-box}
+:root {font:15px 'Segoe UI',sans-serif;--dunkel:#132e2d;--gelb:#ffdc69;--gruen:#a1e6ce;color:#fff}
+body {margin:0;background:#e1e7e2}
+[hidden] {display:none!important}
+#plan,iframe,#karte {position:fixed;inset:0;width:100%;height:100%;border:0;outline:none;touch-action:none}
+header,aside,section,nav {position:fixed;display:flex;align-items:center;gap:4px;background:var(--dunkel);border-radius:7px;padding:5px;box-shadow:0 3px 14px #071e2440}
+header {top:16px;left:16px}
+strong,button,#auswahl,#fortschritt {display:flex;align-items:center;gap:8px}
+header strong {padding:0 18px 0 10px;font-size:20px}
+header svg {color:var(--gelb)}
+button {background:none;color:inherit;border:0;font:600 14px 'Segoe UI',sans-serif;cursor:pointer;padding:0 12px;min-height:38px;justify-content:center;border-radius:4px}
+button:hover:not(:disabled) {background:#34514e}
+button[aria-pressed=true] {background:#316456;color:#d1ffeb}
+button:disabled {opacity:.55;cursor:default}
+svg {width:19px;height:19px;flex:none}
+aside {right:16px;top:16px;flex-direction:column}
+aside button,button[title] {width:38px;padding:0}
+section {bottom:44px;left:50%;transform:translateX(-50%);flex-direction:column;padding:10px 12px 10px 18px;max-width:96%;width:max-content}
+#auswahl,#fortschritt {width:100%}
+#auswahl div,#fortschritt div {flex:1;min-width:190px}
+small {display:block;font-size:13px;color:var(--gruen);margin-top:3px}
+button.aktion {color:var(--dunkel);background:var(--gelb);min-height:44px}
+button.aktion:hover:not(:disabled) {background:#ffedab}
+progress {width:100%;accent-color:var(--gelb)}
+p {margin:4px;color:#ffe2b2;max-width:350px}
+footer {position:fixed;left:0;bottom:0;padding:3px 6px;color:#142624;background:#ffffffdc;font-size:11px}
+a {color:inherit}
+nav {top:6px;right:6px;z-index:4;padding:2px}
+iframe {z-index:3;background:#101c1d}
+.kachel {border:1px solid #ffffffdb;background:#123532e8;color:white;box-shadow:0 1px 5px #122b3040;border-radius:50%;min-height:32px;width:32px!important}
+.kachel.geladen {background:#136a50}
+.kachel[aria-pressed=true] {background:var(--gelb);color:#182e2c;border-color:#5c480c}
+.kachel:hover:not(:disabled) {background:#fff;color:var(--dunkel)}
+@media(max-width:720px){header {top:8px;left:8px}header strong {font-size:17px;padding:0 7px}header button {padding:0 8px}aside {right:8px;top:65px}footer {bottom:21px;font-size:10px}section {bottom:65px;padding:9px}#auswahl {flex-wrap:wrap}#auswahl div {min-width:150px}#auswahl .aktion {flex:auto}nav button {font-size:12px;padding:0 6px;min-height:32px}}

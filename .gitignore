@@ -1,0 +1,14 @@
+/target/
+/luftbild/
+/.vscode/
+/.idea/
+__pycache__/
+.venv/
+.env
+.env.*
+*.laz
+*.las
+*.rgba
+*.tif
+*.tiff
+*.FCStd
