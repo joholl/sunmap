@@ -159,15 +159,23 @@ pub fn punktbudget(pixel_pro_meter: f32, qualitaet: f32, original: bool) -> f32 
 
 pub fn punktbedarf(matrix: glam::Mat4, mitte: glam::Vec3, budget: f32) -> Option<usize> {
     let clip = matrix * mitte.extend(1.);
-    let rand = |achse: usize| matrix.row(achse).truncate().abs().element_sum() * 50.;
-    let hinten = clip.w + rand(3);
-    if hinten <= 0. || clip.x.abs() > hinten + rand(0) || clip.y.abs() > hinten + rand(1) {
+    let rand = |ebene: glam::Vec4| ebene.truncate().abs().element_sum() * 50.;
+    let tiefe = matrix.row(3);
+    if clip.w + rand(tiefe) <= 0.
+        || (0..2).any(|achse| {
+            let seite = matrix.row(achse);
+            clip.w + clip[achse] < -rand(tiefe + seite)
+                || clip.w - clip[achse] < -rand(tiefe - seite)
+        })
+        || clip.z < -rand(matrix.row(2))
+        || clip.w - clip.z < -rand(tiefe - matrix.row(2))
+    {
         return None;
     }
     if budget == 0. {
         return Some(ORIGINAL);
     }
-    let vorne = (clip.w - rand(3)).max(0.005);
+    let vorne = (clip.w - rand(tiefe)).max(0.005);
     let anzahl = (budget / (vorne * vorne)).ceil() as usize;
     Some(anzahl.clamp(256, ORIGINAL).next_power_of_two())
 }
@@ -200,16 +208,18 @@ pub struct Ausschnitt {
     pub ids: Vec<usize>,
     karte: Vec<(usize, usize)>,
 }
-fn rand(ziel: [f32; 2], radius: f32) -> [i32; 4] {
-    let breite = radius + 100.;
-    let ost = ziel[0] - WEST as f32 / 1000.;
-    let nord = ziel[1] - SUED as f32 / 1000.;
-    [ost - breite, nord - breite, ost + breite, nord + breite]
-        .map(|wert| (wert / 200.).floor() as i32)
+pub fn rand(ziel: [f32; 2], radius: f32) -> [i32; 4] {
+    let mitte = glam::Vec2::from(ziel);
+    bereich(mitte - radius, mitte + radius)
+}
+pub fn bereich(min: glam::Vec2, max: glam::Vec2) -> [i32; 4] {
+    let ursprung = glam::Vec2::from(ecke(0));
+    let min = min - ursprung - 100.;
+    let max = max - ursprung + 100.;
+    [min.x, min.y, max.x, max.y].map(|wert| (wert / 200.).floor() as i32)
 }
 impl Ausschnitt {
-    pub fn karte(ziel: [f32; 2], radius: f32, matrix: glam::Mat4, budget: f32) -> Self {
-        let rand = rand(ziel, radius);
+    pub fn karte(rand: [i32; 4], matrix: glam::Mat4, budget: f32) -> Self {
         let karte = crate::web::bloecke(rand)
             .into_iter()
             .filter_map(|id| {
@@ -330,8 +340,8 @@ fn getrennte_gebiete() {
 fn karte_ohne_radius_sprung() {
     crate::web::erweitern(&[1, 1]);
     let matrix = glam::Mat4::orthographic_rh(-200., 200., -200., 200., 1., 5000.);
-    let nah = Ausschnitt::karte([0.; 2], 499., matrix, 10000.).plan();
-    let fern = Ausschnitt::karte([0.; 2], 501., matrix, 10000.).plan();
+    let nah = Ausschnitt::karte(rand([0.; 2], 499.), matrix, 10000.).plan();
+    let fern = Ausschnitt::karte(rand([0.; 2], 501.), matrix, 10000.).plan();
     assert_eq!(nah, fern);
     assert!(!nah.is_empty());
     assert!(nah.iter().all(|&(_, anzahl)| anzahl == 16384));

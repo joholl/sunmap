@@ -121,7 +121,7 @@ pub async fn anzeigen(
         })
         .map_err(|_| fehler("Standort bereits geladen"))?;
     let [west, sued] = daten::ecke(0);
-    let _ = ORT.set((name, glam::Vec3::new(ost + west, nord + sued, 3.)));
+    let _ = ORT.set((name, glam::Vec3::new(ost + west, nord + sued, 0.)));
     let runner = eframe::WebRunner::new();
     let optionen = eframe::WebOptions {
         depth_buffer: 32,
@@ -271,10 +271,14 @@ impl Lader {
         }
         let aktiv: HashMap<_, _> = plan.iter().copied().collect();
         let mobil = touchgeraet();
-        let bildseite = |ziel| match ziel {
-            0..=16384 if mobil => 125,
-            16385..=65536 if mobil => 250,
-            _ => 500,
+        let bildseite = |ziel| {
+            if ziel <= 4096 || (mobil && ziel <= 16384) {
+                125
+            } else if ziel <= 16384 || (mobil && ziel <= 65536) {
+                250
+            } else {
+                500
+            }
         };
         let bilder_pruefen = BILDER_PRUEFEN.replace(false);
         self.cache.borrow_mut().retain(|id, (bisher, teil)| {

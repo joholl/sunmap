@@ -67,19 +67,81 @@ impl Kamera {
     }
     const SICHTFELD: f32 = std::f32::consts::FRAC_PI_4;
     const FERNE: f32 = 4.;
+    const MIN_FERNE: f32 = 2000.;
+    const MIN_BREITE: f32 = 6.;
+    const BODENABSTAND: f32 = 3.;
+
+    fn zum_auge(&self) -> Vec3 {
+        Vec3::Z * self.neigung.sin() - self.achsen().1 * self.neigung.cos()
+    }
+
+    fn abstand(&self, feld: Rect) -> f32 {
+        self.breite / (2. * feld.aspect_ratio() * (Self::SICHTFELD / 2.).tan())
+    }
+
+    fn sichtweite(&self, feld: Rect) -> f32 {
+        (self.abstand(feld) * Self::FERNE).max(Self::MIN_FERNE)
+    }
+
+    fn kartenbereich(&self, feld: Rect, radius: f32) -> [i32; 4] {
+        if !self.perspektive {
+            return daten::rand(self.ziel.truncate().to_array(), radius);
+        }
+        let (rechts, oben) = self.achsen();
+        let richtung = oben.truncate();
+        let (sin, cos) = self.neigung.sin_cos();
+        let auge = self.ziel.truncate() - richtung * (self.abstand(feld) * cos);
+        let ferne = self.sichtweite(feld);
+        let mitte = auge + richtung * (ferne * cos);
+        let halb = ferne * (Self::SICHTFELD / 2.).tan();
+        let rand = (rechts.truncate().abs() * feld.aspect_ratio() + richtung.abs() * sin) * halb;
+        daten::bereich(auge.min(mitte - rand), auge.max(mitte + rand))
+    }
+
+    fn bodenabstand_sichern(&mut self, feld: Rect, wolke: &daten::Wolke) {
+        if !self.perspektive {
+            return;
+        }
+        let auge = self.ziel + self.zum_auge() * self.abstand(feld);
+        let ziel = auge.truncate();
+        let mut summe = 0.;
+        let mut gewicht = 0.;
+        for teil in &wolke.kacheln {
+            let ecke = glam::Vec2::from(daten::ecke(teil.id));
+            if ziel.distance_squared(ziel.clamp(ecke, ecke + 100.)) > 35. * 35. {
+                continue;
+            }
+            for &[ost, nord, code] in teil.punkte.iter().take(4096) {
+                let code = code as i32;
+                if code & 31 != 2 {
+                    continue;
+                }
+                let distanz = ziel.distance_squared(glam::vec2(ost, nord));
+                if distanz < 35. * 35. {
+                    let anteil = ((1. - distanz / (35. * 35.)) / (4. + distanz)).powi(2);
+                    summe += anteil * (code >> 5) as f32;
+                    gewicht += anteil;
+                }
+            }
+        }
+        if gewicht > 0. {
+            let boden = summe / gewicht / 1000.;
+            self.ziel.z += (boden + Self::BODENABSTAND - auge.z).max(0.);
+        }
+    }
 
     fn matrix(&self, feld: Rect) -> Mat4 {
         let (_, oben) = self.achsen();
-        let blick = Vec3::Z * self.neigung.sin() - oben * self.neigung.cos();
+        let blick = self.zum_auge();
         let halb = self.breite / 2.;
         let hoch = halb / feld.aspect_ratio();
         let (abstand, projektion) = if self.perspektive {
-            let abstand = hoch / (Self::SICHTFELD / 2.).tan();
+            let abstand = self.abstand(feld);
             let matrix = Mat4::perspective_rh(
                 Self::SICHTFELD,
                 feld.aspect_ratio(),
-                abstand * 0.005,
-                abstand * Self::FERNE,
+                (abstand * 0.005).max(0.1).min(abstand * 0.1),
+                self.sichtweite(feld),
             );
             // Auf der Zielebene ist Clip-W bei beiden Projektionen eins.
             (abstand, matrix * abstand.recip())
@@ -115,9 +177,15 @@ impl Kamera {
         let [west, sued, ost, nord] = Self::grenzen();
         let anker = self.boden(feld, von) * self.breite;
         let maximum = (ost - west).max((nord - sued) * feld.aspect_ratio()) * 2.;
-        self.breite = (self.breite / zoom).clamp(6., maximum.max(6000.));
+        let gewuenscht = self.breite / zoom;
+        self.breite = gewuenscht.clamp(Self::MIN_BREITE, maximum.max(6000.));
         self.drehung += winkel;
-        self.ziel += anker - self.boden(feld, nach) * self.breite;
+        let versatz = self.boden(feld, nach) * self.breite;
+        self.ziel += anker - versatz;
+        if self.perspektive && gewuenscht < Self::MIN_BREITE {
+            let strahl = versatz - self.zum_auge() * self.abstand(feld);
+            self.ziel += strahl * (Self::MIN_BREITE / gewuenscht).ln();
+        }
         self.ziel.x = self.ziel.x.clamp(west, ost);
         self.ziel.y = self.ziel.y.clamp(sued, nord);
     }
@@ -913,6 +981,9 @@ impl eframe::App for Sunmap {
                 if !beruehrung && !self.menue {
                     self.kamera.karte(ui, &antwort);
                 }
+                if let Some(wolke) = &self.wolke {
+                    self.kamera.bodenabstand_sichern(feld, wolke);
+                }
                 let aktualisieren = web::aktualisieren(self.kamera.ziel);
                 let radius =
                     self.kamera.boden(feld, feld.right_top()).length() * self.kamera.breite;
@@ -929,7 +1000,8 @@ impl eframe::App for Sunmap {
                 if let Some(pause) = budget.repaint {
                     ctx.request_repaint_after(pause);
                 }
-                let mut ids = daten::Ausschnitt::karte(ziel, radius, matrix, budget.laden);
+                let bereich = self.kamera.kartenbereich(feld, radius);
+                let mut ids = daten::Ausschnitt::karte(bereich, matrix, budget.laden);
                 if budget.bewegt {
                     if let Some(alt) = &self.kacheln {
                         ids.punkte_behalten(alt);
@@ -1299,6 +1371,102 @@ impl eframe::App for Sunmap {
             });
     }
 }
+#[test]
+fn fernblick_bei_maximalem_zoom() {
+    web::erweitern(&[0, 0, 0, 1, 0, 2, 0, -1, 2, 0]);
+    let [west, sued] = daten::ecke(0);
+    let mut kamera = Kamera::neu(Vec3::new(west + 550., sued + 50., 3.));
+    kamera.breite = 6.;
+    kamera.neigung = 0.12;
+    kamera.drehung = 0.;
+    let feld = Rect::from_min_size(pos2(0., 0.), Vec2::new(1210., 550.));
+    let plan = |kamera: &Kamera| {
+        let matrix = kamera.matrix(feld);
+        daten::Ausschnitt::karte(kamera.kartenbereich(feld, 60.), matrix, 400_000_000.).plan()
+    };
+    let vorne = plan(&kamera);
+    let fern = 5 | (19 << 16);
+    let bedarf = |id| vorne.iter().find(|teil| teil.0 == id).unwrap().1;
+    assert!(bedarf(fern) < bedarf(5));
+    assert!(!vorne
+        .iter()
+        .any(|teil| teil.0 == 5 | (23 << 16) || teil.0 == 25));
+    let punkt = kamera.ziel + Vec3::Y * 1900.;
+    let clip = kamera.matrix(feld).project_point3(punkt);
+    assert!(clip.y.abs() < 1. && (0.0..=1.).contains(&clip.z));
+    kamera.drehung = std::f32::consts::PI;
+    assert!(!plan(&kamera).iter().any(|teil| teil.0 == fern));
+    kamera.draufsicht();
+    assert!(!plan(&kamera).iter().any(|teil| teil.0 == fern));
+}
+
+#[test]
+fn boden_unter_dem_auge() {
+    let feld = Rect::from_min_size(pos2(0., 0.), Vec2::splat(600.));
+    let mut kamera = Kamera::neu(Vec3::ZERO);
+    kamera.drehung = 0.;
+    kamera.neigung = 0.12;
+    kamera.breite = 40.;
+    let versatz = kamera.zum_auge() * kamera.abstand(feld);
+    let wolke = daten::zusammenstellen(
+        vec![daten::Kachel {
+            id: 17 | (14 << 16),
+            fein: false,
+            luftbild: None,
+            punkte: Arc::new(vec![
+                [0., 0., 2.],
+                [0., versatz.y, 10_000. * 32. + 2.],
+                [0., versatz.y, 20_000. * 32. + 6.],
+            ]),
+        }],
+        String::new(),
+    );
+    kamera.bodenabstand_sichern(feld, &wolke);
+    assert!((kamera.ziel.z + versatz.z - 13.).abs() < 0.001);
+    assert_eq!(kamera.ziel.truncate(), glam::Vec2::ZERO);
+}
+
+#[test]
+fn flacher_nahblick() {
+    let feld = Rect::from_min_size(pos2(0., 0.), Vec2::new(1210., 550.));
+    let mut kamera = Kamera::neu(Vec3::new(0., 0., 3.));
+    kamera.neigung = 0.12;
+    kamera.breite = 6.;
+    let vorne = kamera.achsen().1;
+    let fern = kamera.matrix(feld).project_point3(vorne * 35.);
+    assert!((0.0..=1.).contains(&fern.z) && fern.y.abs() < 1.);
+    let wolke = daten::zusammenstellen(
+        vec![daten::Kachel {
+            id: 17 | (14 << 16),
+            fein: false,
+            luftbild: None,
+            punkte: Arc::new(vec![[0., 0., 6.], [1., 0., -27000. * 32. + 2.]]),
+        }],
+        String::new(),
+    );
+    kamera.bodenabstand_sichern(feld, &wolke);
+    assert_eq!(kamera.ziel.z, 3.);
+    kamera.ziel.z = -27.;
+    kamera.bodenabstand_sichern(feld, &wolke);
+    let auge = |kamera: &Kamera| kamera.ziel + kamera.zum_auge() * kamera.abstand(feld);
+    let start = auge(&kamera);
+    assert!((start.z + 24.).abs() < 0.001);
+    web::erweitern(&[1, 1]);
+    kamera.bewegen(feld, feld.center(), feld.center(), 2., 0.);
+    kamera.bodenabstand_sichern(feld, &wolke);
+    let weiter = auge(&kamera);
+    assert!((weiter - start).dot(vorne) > 2.);
+    assert!((weiter.z + 24.).abs() < 0.001);
+    let boden = kamera
+        .matrix(feld)
+        .project_point3(weiter + vorne * 9. - Vec3::Z * 3.);
+    assert!((0.0..=1.).contains(&boden.z) && boden.y.abs() < 1.);
+    kamera.bewegen(feld, feld.center(), feld.center(), 0.5, 0.);
+    kamera.bodenabstand_sichern(feld, &wolke);
+    assert!(auge(&kamera).z > weiter.z);
+    assert!((auge(&kamera) - weiter).dot(vorne) < 0.);
+}
+
 #[test]
 fn projektionen() {
     let feld = Rect::from_min_size(pos2(256., 0.), Vec2::new(960., 640.));
