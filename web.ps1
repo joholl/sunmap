@@ -1,10 +1,28 @@
+param([switch]$NurWeb)
+
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
+    if ($NurWeb) {
+        if (!(Test-Path 'target/site/sunmap_bg.wasm') -or !(Test-Path 'target/site/sunmap.js')) {
+            throw 'Zuerst ./web.ps1 ohne -NurWeb ausführen.'
+        }
+        Copy-Item web/* target/site/ -Force
+        return
+    }
     cargo +1.94.0 build --locked --release --target wasm32-unknown-unknown
     if ($LASTEXITCODE) { throw 'WebAssembly-Build fehlgeschlagen' }
-    wasm-bindgen target/wasm32-unknown-unknown/release/sunmap.wasm --target web --out-dir target/site --no-typescript
-    if ($LASTEXITCODE) { throw 'Web-Bindings fehlgeschlagen' }
+    $wasm = 'target/wasm32-unknown-unknown/release/sunmap.wasm'
+    $version = wasm-bindgen --version
+    if ($LASTEXITCODE) { throw 'wasm-bindgen fehlt' }
+    $kennung = "$version $((Get-FileHash $wasm).Hash)"
+    $stempel = 'target/sunmap-bindings.txt'
+    if (!(Test-Path 'target/site/sunmap.js') -or !(Test-Path 'target/site/sunmap_bg.wasm') -or
+        !(Test-Path $stempel) -or (Get-Content $stempel) -ne $kennung) {
+        wasm-bindgen $wasm --target web --out-dir target/site --no-typescript
+        if ($LASTEXITCODE) { throw 'Web-Bindings fehlgeschlagen' }
+        Set-Content $stempel $kennung
+    }
     $proj = 'target/site/proj4.js'
     if (!(Test-Path $proj)) {
         Invoke-WebRequest 'https://cdn.jsdelivr.net/npm/proj4@2.15.0/dist/proj4.js' -OutFile $proj
@@ -23,9 +41,6 @@ try {
             Invoke-WebRequest "https://cdn.jsdelivr.net/npm/$($paket[1])" -OutFile $ziel
         }
         if ((Get-FileHash $ziel).Hash -ne $paket[2]) { throw "Prüfsumme: $ziel" }
-    }
-    foreach ($alt in 'target/site/start.js','target/site/stil.css') {
-        if (Test-Path $alt) { Remove-Item $alt }
     }
     Copy-Item web/* target/site/ -Force
 } finally { Pop-Location }

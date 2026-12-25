@@ -20,7 +20,7 @@ struct Zeichenbefehl { ecken:u32, anzahl:atomic<u32>, start:u32, basis:u32 }
 const nullpunkt=4194304u;
 
 fn position(punkt:vec4<f32>) -> vec4<f32> {
-    let code=i32(select(punkt.z,punkt.w,bild.optionen.x!=0u));
+    let code=i32(punkt.z);
     return vec4f(punkt.xy,f32(code >> 5u)*0.001,f32(code & 31));
 }
 fn sichtbar(ort:vec4f)->bool {
@@ -114,9 +114,6 @@ struct Ausgabe { @builtin(position) ort:vec4f, @location(0) farbe:vec3f }
             let mm=vec2u((lokal%vec2i(100000)+vec2i(100000))%vec2i(100000));
             let pixel=(mm*seite)/100000u;
             aus.farbe=textureLoad(luftbild,vec2i(i32(pixel.x),i32(seite-1u-pixel.y)),0).rgb;
-            if(bild.optionen.x!=0u && punkte[nummer].z!=punkte[nummer].w){
-                aus.farbe=select(vec3f(.62,.63,.55),vec3f(.77,.86,.86),ort.w==6.);
-            }
         }
     }
     if(modus==0u || bild.lod.y>0.){return aus;}

@@ -58,12 +58,12 @@ impl Block {
         self.anzahl.min(ende.saturating_add(1))
     }
 }
-type Sicht = ([[f32; 4]; 4], [f32; 3], [f32; 4], u32, u32);
+type Sicht = ([[f32; 4]; 4], [f32; 3], [f32; 4], u32);
 pub struct Grafik {
     parameter: Buffer,
     grenzen: Buffer,
     skala_neu: bool,
-    pub repaint: Option<eframe::egui::Context>,
+    pub repaint: Option<egui::Context>,
     tiefen: Buffer,
     werfen: ComputePipeline,
     horizont: ComputePipeline,
@@ -167,7 +167,7 @@ impl Grafik {
         queue: &Queue,
         wolke: &Arc<Wolke>,
         punkte: &[(usize, usize)],
-        ctx: eframe::egui::Context,
+        ctx: egui::Context,
     ) -> Option<std::sync::mpsc::Receiver<[f32; 2]>> {
         let speicher = self.speicher.as_ref()?;
         if punkte.is_empty() || wolke.fein == 0 || !Arc::ptr_eq(wolke, &speicher.wolke) {
@@ -420,10 +420,7 @@ impl CallbackTrait for Auftrag {
                     hoehen: teil
                         .iter()
                         .fold([f32::INFINITY, f32::NEG_INFINITY], |[min, max], punkt| {
-                            [
-                                min.min(punkt[2]).min(punkt[3]),
-                                max.max(punkt[2]).max(punkt[3]),
-                            ]
+                            [min.min(punkt[2]), max.max(punkt[2])]
                         })
                         .map(|wert| (wert as i32 >> 5) as f32 * 0.001),
                     textur,
@@ -457,7 +454,6 @@ impl CallbackTrait for Auftrag {
             self.bild.kamera,
             [self.bild.pixel[0], self.bild.pixel[1], self.bild.pixel[2]],
             self.bild.lod,
-            self.bild.optionen[0],
             self.bild.optionen[3],
         );
         let alles = gpu.sicht != Some(sicht);
@@ -536,7 +532,7 @@ impl CallbackTrait for Auftrag {
     }
     fn paint(
         &self,
-        _info: eframe::egui::PaintCallbackInfo,
+        _info: egui::PaintCallbackInfo,
         pass: &mut RenderPass<'static>,
         res: &CallbackResources,
     ) {
@@ -712,148 +708,6 @@ fn farben_und_modi_gpu() {
 }
 
 #[test]
-#[ignore = "Lädt 100 lokale Kacheln und benötigt eine Compute-GPU"]
-fn hundert_kacheln() {
-    use crate::daten::{starten, Ausschnitt};
-    let pfad = std::path::PathBuf::from("../haus/geodaten/lasermap");
-    let index = std::fs::read_to_string(pfad.join("kacheln/index.js")).unwrap();
-    let zahlen: Vec<usize> = index
-        .split_once('[')
-        .unwrap()
-        .1
-        .split_once(']')
-        .unwrap()
-        .0
-        .split(',')
-        .map(|wert| wert.trim().parse().unwrap())
-        .collect();
-    let auswahl = Ausschnitt::default().mit_analyse([0., 0.], 600., 100, 700.);
-    assert_eq!(auswahl.ids.len(), 100);
-    let erwartet: usize = auswahl.ids.iter().map(|&id| zahlen[id]).sum();
-    let lader = starten(pfad, Default::default());
-    lader.ziel.send(auswahl).unwrap();
-    let wolke = lader.ausgabe.recv().unwrap().unwrap();
-    assert_eq!(wolke.fein, erwartet);
-    let instanz = Instance::default();
-    let adapter =
-        pollster::block_on(instanz.request_adapter(&RequestAdapterOptions::default())).unwrap();
-    let (geraet, queue) =
-        pollster::block_on(adapter.request_device(&DeviceDescriptor::default(), None)).unwrap();
-    let mut res = CallbackResources::default();
-    res.insert(Grafik::neu(&geraet, TextureFormat::Bgra8Unorm));
-    let mut bild = <Bild as bytemuck::Zeroable>::zeroed();
-    bild.gebiet = schattengebiet(&wolke);
-    bild.optionen = [0, 1, wolke.fein as u32, u32::MAX];
-    let auftrag = Auftrag {
-        bild,
-        wolke,
-        neu: true,
-        sonnen: vec![[1., 0., 1., 1., 0.5]],
-    };
-    let mut encoder = geraet.create_command_encoder(&Default::default());
-    auftrag.prepare(
-        &geraet,
-        &queue,
-        &ScreenDescriptor {
-            size_in_pixels: [1, 1],
-            pixels_per_point: 1.,
-        },
-        &mut encoder,
-        &mut res,
-    );
-    queue.submit([encoder.finish()]);
-    let _ = geraet.poll(Maintain::Wait);
-    println!("100 Kacheln: {erwartet} Detailpunkte");
-}
-
-#[test]
-#[ignore = "Vergleicht die Besonnung realer Dachpunkte mit 16 und 100 Kacheln"]
-fn dachvergleich() {
-    use crate::daten::{starten, Ausschnitt};
-    let lader = starten("../haus/geodaten/lasermap".into(), Default::default());
-    let instanz = Instance::default();
-    let adapter =
-        pollster::block_on(instanz.request_adapter(&RequestAdapterOptions::default())).unwrap();
-    let (geraet, queue) =
-        pollster::block_on(adapter.request_device(&DeviceDescriptor::default(), None)).unwrap();
-    let mut res = CallbackResources::default();
-    res.insert(Grafik::neu(&geraet, TextureFormat::Bgra8Unorm));
-    let mut referenz = Vec::new();
-    for limit in [16, 100] {
-        lader
-            .ziel
-            .send(Ausschnitt::default().mit_analyse([0., 0.], 600., limit, 700.))
-            .unwrap();
-        let wolke = lader.ausgabe.recv().unwrap().unwrap();
-        let mut bild = <Bild as bytemuck::Zeroable>::zeroed();
-        bild.gebiet = schattengebiet(&wolke);
-        let schritt = bild.gebiet[2];
-        bild.optionen = [1, 2, 0, u32::MAX];
-        let auftrag = Auftrag {
-            bild,
-            wolke,
-            neu: true,
-            sonnen: [110., 150., 190., 230., 260.]
-                .map(|az| crate::sonne::richtung(az, 55., 1., 0.5))
-                .to_vec(),
-        };
-        let mut encoder = geraet.create_command_encoder(&Default::default());
-        auftrag.prepare(
-            &geraet,
-            &queue,
-            &ScreenDescriptor {
-                size_in_pixels: [1, 1],
-                pixels_per_point: 1.,
-            },
-            &mut encoder,
-            &mut res,
-        );
-        let speicher = res.get::<Grafik>().unwrap().speicher.as_ref().unwrap();
-        let mut werte = Vec::new();
-        for (block, teil) in speicher.bloecke.iter().zip(&auftrag.wolke.kacheln) {
-            if !teil.fein {
-                continue;
-            }
-            for (index, wert) in teil.punkte.iter().enumerate() {
-                if wert[0].abs() < 32.
-                    && wert[1].abs() < 32.
-                    && (wert[3] as i32 & 31) == 6
-                    && wert[3] > 32000. * 3.
-                {
-                    werte.push((&block.stunden, index));
-                }
-            }
-        }
-        assert!(werte.len() > 1000);
-        let lesen = puffer(&geraet, werte.len() as u64 * 8, BufferUsages::MAP_READ);
-        for (ziel, (quelle, index)) in werte.iter().enumerate() {
-            encoder.copy_buffer_to_buffer(quelle, *index as u64 * 8, &lesen, ziel as u64 * 8, 8);
-        }
-        queue.submit([encoder.finish()]);
-        lesen.slice(..).map_async(MapMode::Read, |ok| ok.unwrap());
-        let _ = geraet.poll(Maintain::Wait);
-        let messung =
-            bytemuck::cast_slice::<u8, [f32; 2]>(&lesen.slice(..).get_mapped_range()).to_vec();
-        println!(
-            "{limit} Kacheln: {schritt:.3} m Raster, {} Dachpunkte, {:.2} % besonnt",
-            messung.len(),
-            messung.iter().map(|wert| wert[0]).sum::<f32>() * 20. / messung.len() as f32
-        );
-        if limit == 16 {
-            referenz = messung;
-        } else {
-            assert_eq!(referenz.len(), messung.len());
-            let anders = referenz
-                .iter()
-                .zip(messung.iter())
-                .filter(|(vorher, nachher)| vorher != nachher)
-                .count();
-            assert_eq!(anders, 0);
-        }
-    }
-}
-
-#[test]
 fn schatten_gpu() {
     let instanz = Instance::default();
     let adapter =
@@ -862,31 +716,32 @@ fn schatten_gpu() {
         pollster::block_on(adapter.request_device(&DeviceDescriptor::default(), None)).unwrap();
     let mut res = CallbackResources::default();
     res.insert(Grafik::neu(&geraet, TextureFormat::Bgra8Unorm));
-    let wolke = Arc::new(Wolke {
-        kacheln: vec![
-            [0., 0., 320006., 2.],
-            [-5., 0., 2., 2.],
-            [5., 0., 2., 2.],
-            [-15., 0., 2., 2.],
-            [0., 5., 320014., 320014.],
-            [-5., 5., 2., 2.],
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(id, punkt)| crate::daten::Kachel {
-            luftbild: None,
-            id,
-            fein: true,
-            punkte: Arc::new(vec![punkt]),
-        })
-        .collect(),
-        fein: 6,
-        mitte: [0., 0.],
-        breite: 40.,
-        meldung: String::new(),
-    });
     let lesen = puffer(&geraet, 72, BufferUsages::MAP_READ);
-    for variante in [0, 1] {
+    for hindernis in [320006., 2.] {
+        res.get_mut::<Grafik>().unwrap().speicher = None;
+        let wolke = Arc::new(Wolke {
+            kacheln: vec![
+                [0., 0., hindernis, hindernis],
+                [-5., 0., 2., 2.],
+                [5., 0., 2., 2.],
+                [-15., 0., 2., 2.],
+                [0., 5., 320014., 320014.],
+                [-5., 5., 2., 2.],
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(id, punkt)| crate::daten::Kachel {
+                luftbild: None,
+                id,
+                fein: true,
+                punkte: Arc::new(vec![punkt]),
+            })
+            .collect(),
+            fein: 6,
+            mitte: [0., 0.],
+            breite: 40.,
+            meldung: String::new(),
+        });
         let auftrag = Auftrag {
             wolke: wolke.clone(),
             neu: true,
@@ -898,7 +753,7 @@ fn schatten_gpu() {
                 gebiet: [0., 0., 0.4, 128.],
                 licht: [0.; 4],
                 lod: [0.; 4],
-                optionen: [variante, 2, 6, u32::MAX],
+                optionen: [0, 2, 6, u32::MAX],
             },
         };
         let mut encoder = geraet.create_command_encoder(&Default::default());
@@ -935,7 +790,11 @@ fn schatten_gpu() {
             bytemuck::cast_slice::<u8, [f32; 2]>(&lesen.slice(..48).get_mapped_range()),
             &[
                 [1.25, 0.5],
-                if variante == 0 { [0., 0.] } else { [1.25, 0.5] },
+                if hindernis > 2. {
+                    [0., 0.]
+                } else {
+                    [1.25, 0.5]
+                },
                 [1.25, 0.5],
                 [1.25, 0.5],
                 [1.25, 0.5],
@@ -964,7 +823,7 @@ fn schatten_gpu() {
         });
         let wechsel = Auftrag {
             bild: Bild {
-                optionen: [variante, 3, 0, u32::MAX],
+                optionen: [0, 3, 0, u32::MAX],
                 ..auftrag.bild
             },
             sonnen: vec![],
@@ -1018,7 +877,7 @@ fn schatten_gpu() {
         );
         assert_eq!(
             messung.try_recv().unwrap(),
-            if variante == 0 {
+            if hindernis > 2. {
                 [0.625, 0.25]
             } else {
                 [1.25, 0.5]

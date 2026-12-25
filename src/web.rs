@@ -1,19 +1,16 @@
-use crate::{
-    daten::{self, Ausschnitt, Kachel, Lader, Wolke},
-    sonne::{Standort, STANDORT},
-};
+use crate::daten::{self, Ausschnitt, Kachel, Wolke};
 use futures_util::{stream, StreamExt};
 use std::io::{Cursor, Read};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     rc::Rc,
-    sync::{mpsc, Arc, OnceLock},
+    sync::{Arc, OnceLock},
 };
 use wasm_bindgen::prelude::*;
 
 static ORT: OnceLock<(String, glam::Vec3)> = OnceLock::new();
-static KONTEXT: OnceLock<eframe::egui::Context> = OnceLock::new();
+static KONTEXT: OnceLock<egui::Context> = OnceLock::new();
 thread_local! {
     static GEBIET: RefCell<Vec<[i32;2]>> = RefCell::default();
     static GRENZEN: Cell<[f32;4]> = const {Cell::new([0.;4])};
@@ -101,6 +98,7 @@ pub fn ziel() -> glam::Vec3 {
     ORT.get().unwrap().1
 }
 
+#[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 pub async fn anzeigen(
     canvas: web_sys::HtmlCanvasElement,
@@ -114,8 +112,8 @@ pub async fn anzeigen(
     let korrektur = ((lon - 9.).to_radians().tan() * lat.to_radians().sin())
         .atan()
         .to_degrees();
-    STANDORT
-        .set(Standort {
+    crate::sonne::STANDORT
+        .set(crate::sonne::Standort {
             lat,
             lon,
             nord: korrektur,
@@ -133,30 +131,26 @@ pub async fn anzeigen(
         .start(
             canvas,
             optionen,
-            Box::new(|cc| Ok(Box::new(crate::Sunmap::neu(cc, Default::default())))),
+            Box::new(|cc| Ok(Box::new(crate::Sunmap::neu(cc)))),
         )
         .await?;
     Ok(())
 }
 
 #[derive(Clone)]
-pub struct Ladeziel {
+pub struct Lader {
     generation: Rc<Cell<u64>>,
     cache: Rc<RefCell<HashMap<usize, (usize, Kachel)>>>,
-    sender: mpsc::Sender<Result<Arc<Wolke>, String>>,
-    ctx: eframe::egui::Context,
+    pub ausgabe: Rc<Cell<Option<Arc<Wolke>>>>,
+    ctx: egui::Context,
 }
-pub fn starten(_: std::path::PathBuf, ctx: eframe::egui::Context) -> Lader {
+pub fn starten(ctx: egui::Context) -> Lader {
     let _ = KONTEXT.set(ctx.clone());
-    let (sender, ausgabe) = mpsc::channel();
     Lader {
-        ziel: Ladeziel {
-            generation: Default::default(),
-            cache: Default::default(),
-            sender,
-            ctx,
-        },
-        ausgabe,
+        generation: Default::default(),
+        cache: Default::default(),
+        ausgabe: Default::default(),
+        ctx,
     }
 }
 
@@ -164,7 +158,7 @@ pub fn laedt() -> bool {
     LAEDT.get()
 }
 
-impl Ladeziel {
+impl Lader {
     fn zeigen(&self, plan: &[(usize, usize)], meldung: &str) {
         let cache = self.cache.borrow();
         let teile = plan
@@ -172,7 +166,7 @@ impl Ladeziel {
             .filter_map(|(id, _)| cache.get(id).map(|(_, teil)| teil.clone()))
             .collect();
         let wolke = daten::abschliessen(plan, teile, meldung.to_owned());
-        let _ = self.sender.send(Ok(wolke));
+        self.ausgabe.set(Some(wolke));
         self.ctx.request_repaint();
     }
 
@@ -242,7 +236,7 @@ impl Ladeziel {
         })
     }
 
-    pub fn send(&self, wunsch: Ausschnitt) {
+    pub fn anfordern(&self, wunsch: Ausschnitt) {
         let karte = wunsch.ids.is_empty();
         LAEDT.set(karte);
         let generation = self.generation.get() + 1;

@@ -19,14 +19,19 @@ jobs:
           persist-credentials: false
       - name: Rust und WebAssembly einrichten
         run: rustup toolchain install 1.94.0 --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-bin: false
       - name: Format und Browsercode prüfen
         run: |
           cargo fmt --check
           cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
       - name: Plattformunabhängige Tests ausführen
-        run: 'cargo test --locked -- --skip daten::reutern --skip gpu::'
+        run: 'cargo test --locked -- --skip gpu::'
       - name: Web-Bindings installieren
-        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
       - name: Statische Website bauen
         shell: pwsh
         run: ./web.ps1

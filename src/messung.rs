@@ -1,8 +1,7 @@
 use crate::daten::{ecke, Wolke};
 use crate::sonne::standort;
-use eframe::egui::{self, pos2, Color32, Pos2, Rect, Stroke};
+use egui::{pos2, Color32, Pos2, Rect, Stroke};
 use glam::{Mat4, Vec3};
-use rayon::prelude::*;
 
 #[derive(Clone, Copy)]
 struct Treffer {
@@ -45,7 +44,6 @@ impl Messung {
         kamera: Mat4,
         feld: Rect,
         maus: Pos2,
-        neubau: bool,
         filter: u32,
     ) -> Option<Self> {
         let relativ = maus - feld.center();
@@ -63,10 +61,10 @@ impl Messung {
         let pixelradius = 10. / (feld.width() * kamera.row(0).truncate().length());
         let kandidaten: Vec<Treffer> = wolke
             .kacheln
-            .par_iter()
+            .iter()
             .enumerate()
             .filter(|(_, teil)| wolke.fein == 0 || teil.fein)
-            .flat_map_iter(|(block, teil)| {
+            .flat_map(|(block, teil)| {
                 let [ost, nord] = ecke(teil.id).map(|wert| wert + 50.);
                 let nah = ((ost - start.x) * blick.y - (nord - start.y) * blick.x).abs()
                     <= 50. * (blick.x.abs() + blick.y.abs()) + 4.;
@@ -74,7 +72,7 @@ impl Messung {
                     .iter()
                     .enumerate()
                     .filter_map(move |(index, wert)| {
-                        let code = wert[2 + neubau as usize] as i32;
+                        let code = wert[2] as i32;
                         let klasse = (code & 31) as u32;
                         if filter & (1 << klasse) == 0 {
                             return None;

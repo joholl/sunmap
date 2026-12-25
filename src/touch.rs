@@ -1,5 +1,5 @@
 use crate::Kamera;
-use eframe::egui::{self, Pos2, Rect, TouchId, TouchPhase, Vec2};
+use egui::{Pos2, Rect, TouchId, TouchPhase, Vec2};
 
 #[derive(Default)]
 pub struct Gesten {
@@ -170,7 +170,8 @@ mod tests {
         let ctx = egui::Context::default();
         let feld = Rect::from_min_size(Pos2::ZERO, Vec2::new(390., 844.));
         let frei = Rect::from_min_max(Pos2::ZERO, pos2(390., 650.));
-        let mut kamera = Kamera::default();
+        crate::web::erweitern(&[0, 0, 1, 1, 2, 2]);
+        let mut kamera = Kamera::neu(glam::Vec3::new(0., 0., 3.));
         let mut gesten = Gesten::default();
         let mut zeit = 0.;
         let mut schritt = |finger: &[(u64, TouchPhase, Pos2)]| {

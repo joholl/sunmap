@@ -1,66 +1,4 @@
-#[cfg(not(target_arch = "wasm32"))]
-use base64::{engine::general_purpose::STANDARD, Engine};
-#[cfg(not(target_arch = "wasm32"))]
-use rayon::prelude::*;
-#[cfg(not(target_arch = "wasm32"))]
-use std::collections::HashMap;
-use std::sync::{mpsc, Arc};
-#[cfg(not(target_arch = "wasm32"))]
-use std::{fs, path::Path};
-
-#[cfg(not(target_arch = "wasm32"))]
-pub type Schluessel = [i32; 3];
-#[cfg(not(target_arch = "wasm32"))]
-pub type Umbau = HashMap<Schluessel, (i32, u8)>;
-
-#[cfg(not(target_arch = "wasm32"))]
-fn zahl(bytes: &[u8]) -> i32 {
-    i32::from_le_bytes([0, bytes[0], bytes[1], bytes[2]]) >> 8
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn lokal(block: &[u8]) -> Schluessel {
-    [
-        zahl(block),
-        zahl(&block[3..]),
-        u16::from_le_bytes([block[6], block[7]]) as i32 - 18530,
-    ]
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn grunddaten(pfad: &Path) -> Result<Umbau, String> {
-    let text = fs::read_to_string(pfad.join("daten.js")).map_err(|err| err.to_string())?;
-    let daten = text
-        .split_once("const varianten=atob('")
-        .and_then(|(_, rest)| rest.split_once("')"))
-        .ok_or("Unbekanntes Datenformat")?
-        .0;
-    let varianten = STANDARD.decode(daten).map_err(|err| err.to_string())?;
-    if varianten.len() % 20 != 0 {
-        return Err("Unvollständige Neubauzuordnung".into());
-    }
-    let (alt, neu) = varianten.split_at(varianten.len() / 2);
-    let umbau = alt
-        .chunks_exact(10)
-        .zip(neu.chunks_exact(10))
-        .map(|(bestand, planung)| (lokal(bestand), (lokal(planung)[2], planung[8])))
-        .collect();
-    Ok(umbau)
-}
-
-#[test]
-fn reutern() {
-    let plan = grunddaten(Path::new("../haus/geodaten/lasermap")).unwrap();
-    assert_eq!(plan.len(), 2380);
-    let mut punkte = Vec::new();
-    for nummer in auswahl([0., 0.], 50., 4) {
-        punkte.extend(kachel(Path::new("../haus/geodaten/lasermap"), nummer, &plan).unwrap());
-    }
-    assert_eq!(
-        punkte.iter().filter(|punkt| punkt[2] != punkt[3]).count(),
-        2380
-    );
-}
+use std::sync::Arc;
 
 pub type Punkt = [f32; 4];
 pub fn progressiv<T: Copy>(punkte: &mut [T], ort: impl Fn(&T) -> [f32; 3]) {
@@ -133,55 +71,7 @@ fn progressive_verteilung() {
 }
 pub const WEST: i32 = -1739100;
 pub const SUED: i32 = -1467800;
-#[cfg(not(target_arch = "wasm32"))]
-fn punkt([ost, nord, hoch]: Schluessel, klasse: u8, plan: &Umbau) -> Punkt {
-    let (neu, typ) = if ost.abs() < 40000 && nord.abs() < 40000 {
-        plan.get(&[ost, nord, hoch])
-            .copied()
-            .unwrap_or((hoch, klasse))
-    } else {
-        (hoch, klasse)
-    };
-    [
-        ost as f32 / 1000.,
-        nord as f32 / 1000.,
-        (hoch * 32 + klasse as i32) as f32,
-        (neu * 32 + typ as i32) as f32,
-    ]
-}
-#[cfg(not(target_arch = "wasm32"))]
-fn kachel(pfad: &Path, nummer: usize, plan: &Umbau) -> Result<Vec<Punkt>, String> {
-    let text = fs::read_to_string(pfad.join(format!("kacheln/{nummer}.js")))
-        .map_err(|err| format!("Kachel {nummer}: {err}"))?;
-    let block = STANDARD
-        .decode(text.split('"').nth(1).ok_or("Kachelformat")?)
-        .map_err(|err| err.to_string())?;
-    if block.len() % 11 != 0 {
-        return Err("Unvollständige Kachel".into());
-    }
-    let links = WEST + nummer as i32 % 30 * 100000;
-    let unten = SUED + nummer as i32 / 30 * 100000;
-    Ok(block
-        .chunks_exact(11)
-        .map(|daten| {
-            punkt(
-                [
-                    links + zahl(daten),
-                    unten + zahl(&daten[3..]),
-                    zahl(&daten[6..]) - 508530,
-                ],
-                daten[9],
-                plan,
-            )
-        })
-        .collect())
-}
 
-#[cfg(not(target_arch = "wasm32"))]
-fn raster(id: usize) -> [i32; 2] {
-    [(id % 30) as i32, (id / 30) as i32]
-}
-#[cfg(target_arch = "wasm32")]
 use crate::web::raster;
 
 pub fn ecke(id: usize) -> [f32; 2] {
@@ -192,16 +82,7 @@ pub fn ecke(id: usize) -> [f32; 2] {
     ]
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn im_bild(id: usize, [west, sued, ost, nord]: [i32; 4]) -> bool {
-    let [spalte, zeile] = raster(id).map(|wert| wert.div_euclid(2));
-    (west..=ost).contains(&spalte) && (sued..=nord).contains(&zeile)
-}
-
 pub fn auswahl(ziel: [f32; 2], radius: f32, limit: usize) -> Vec<usize> {
-    #[cfg(not(target_arch = "wasm32"))]
-    let kandidaten = 0..900;
-    #[cfg(target_arch = "wasm32")]
     let kandidaten = crate::web::bloecke(rand(ziel, radius));
     naechste(kandidaten, ziel, radius, limit)
 }
@@ -251,15 +132,6 @@ pub struct Kachel {
     pub luftbild: Option<Arc<Vec<u8>>>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn luftbild(id: usize) -> Option<Arc<Vec<u8>>> {
-    let seite = 500;
-    let pfad = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("luftbild")
-        .join(format!("{id}-{seite}.rgba"));
-    let daten = fs::read(pfad).ok()?;
-    (daten.len() == seite * seite * 4).then(|| Arc::new(daten))
-}
 pub struct Wolke {
     pub kacheln: Vec<Kachel>,
     pub fein: usize,
@@ -336,15 +208,9 @@ fn rand(ziel: [f32; 2], radius: f32) -> [i32; 4] {
         .map(|wert| (wert / 200.).floor() as i32)
 }
 impl Ausschnitt {
-    fn sichtbar(rand: [i32; 4]) -> Vec<usize> {
-        #[cfg(target_arch = "wasm32")]
-        return crate::web::bloecke(rand);
-        #[cfg(not(target_arch = "wasm32"))]
-        (0..900).filter(|&id| im_bild(id, rand)).collect()
-    }
     pub fn karte(ziel: [f32; 2], radius: f32, matrix: glam::Mat4, budget: f32) -> Self {
         let rand = rand(ziel, radius);
-        let karte = Self::sichtbar(rand)
+        let karte = crate::web::bloecke(rand)
             .into_iter()
             .filter_map(|id| {
                 let [ost, nord] = ecke(id);
@@ -422,12 +288,14 @@ fn getrennte_gebiete() {
     let ziel = ecke(0);
     assert_eq!(naechste([899, 1, 0], ziel, 5000., 100), vec![0, 1]);
     assert_eq!(naechste([899, 1, 0], ecke(899), 5000., 100), vec![899]);
-    assert!(im_bild(899, rand(ziel, 5000.)));
-    assert!(!im_bild(899, rand(ziel, 100.)));
+    crate::web::erweitern(&[0, 0, 89, 0]);
+    assert!(crate::web::bloecke(rand(ziel, 90000.)).contains(&899));
+    assert!(!crate::web::bloecke(rand(ziel, 100.)).contains(&899));
 }
 
 #[test]
 fn karte_ohne_radius_sprung() {
+    crate::web::erweitern(&[1, 1]);
     let matrix = glam::Mat4::orthographic_rh(-200., 200., -200., 200., 1., 5000.);
     let nah = Ausschnitt::karte([0.; 2], 499., matrix, 10000.).plan();
     let fern = Ausschnitt::karte([0.; 2], 501., matrix, 10000.).plan();
@@ -438,6 +306,7 @@ fn karte_ohne_radius_sprung() {
 
 #[test]
 fn detailgrenze() {
+    crate::web::erweitern(&[1, 0, 1, 1, 2, 0, 2, 1]);
     let ziel = [0., 0.];
     let analyse =
         |radius, limit, grenze| Ausschnitt::default().mit_analyse(ziel, radius, limit, grenze);
@@ -449,113 +318,6 @@ fn detailgrenze() {
     assert_ne!(alt.ids, zoom.ids);
     zoom.analyse_behalten(&alt);
     assert_eq!(alt.ids, zoom.ids);
-}
-pub struct Lader {
-    #[cfg(not(target_arch = "wasm32"))]
-    pub ziel: mpsc::Sender<Ausschnitt>,
-    #[cfg(target_arch = "wasm32")]
-    pub ziel: crate::web::Ladeziel,
-    pub ausgabe: mpsc::Receiver<Result<Arc<Wolke>, String>>,
-}
-impl Lader {
-    pub fn anfordern(&self, wunsch: Ausschnitt) {
-        #[cfg(not(target_arch = "wasm32"))]
-        let _ = self.ziel.send(wunsch);
-        #[cfg(target_arch = "wasm32")]
-        self.ziel.send(wunsch);
-    }
-}
-#[cfg(target_arch = "wasm32")]
-pub use crate::web::starten;
-#[cfg(not(target_arch = "wasm32"))]
-pub fn starten(pfad: std::path::PathBuf, ctx: eframe::egui::Context) -> Lader {
-    let (ziel, anfragen) = mpsc::channel::<Ausschnitt>();
-    let (sender, ausgabe) = mpsc::sync_channel(1);
-    std::thread::spawn(move || {
-        let plan = match grunddaten(&pfad) {
-            Ok(daten) => daten,
-            Err(err) => {
-                let _ = sender.send(Err(err));
-                ctx.request_repaint();
-                return;
-            }
-        };
-        let mut cache = HashMap::new();
-        let mut sortiert: HashMap<usize, Arc<Vec<Punkt>>> = HashMap::new();
-        while let Ok(mut wunsch) = anfragen.recv() {
-            for neu in anfragen.try_iter() {
-                wunsch = neu
-            }
-            let auftrag = wunsch.plan();
-            let aktiv: HashMap<_, _> = auftrag.iter().copied().collect();
-            cache.retain(|&(id, anzahl), _| aktiv.get(&id) == Some(&anzahl));
-            sortiert.retain(|id, _| aktiv.contains_key(id));
-            let fehlt: Vec<_> = auftrag
-                .par_iter()
-                .filter(|key| !cache.contains_key(*key))
-                .map(|&(id, anzahl)| {
-                    let daten = if let Some(alle) = sortiert.get(&id) {
-                        Ok(alle.clone())
-                    } else {
-                        kachel(&pfad, id, &plan).map(|mut punkte| {
-                            if anzahl != usize::MAX {
-                                let [links, unten] = ecke(id);
-                                progressiv(&mut punkte, |punkt| {
-                                    [punkt[0] - links, punkt[1] - unten, punkt[2] / 32000.]
-                                });
-                            }
-                            Arc::new(punkte)
-                        })
-                    };
-                    let teil = daten.map(|alle| {
-                        let punkte = if anzahl >= alle.len() {
-                            alle.clone()
-                        } else {
-                            Arc::new(alle[..anzahl].to_vec())
-                        };
-                        let behalten = (anzahl != usize::MAX && anzahl >= 32768).then_some(alle);
-                        (
-                            Kachel {
-                                id,
-                                fein: anzahl == usize::MAX,
-                                punkte,
-                                luftbild: luftbild(id),
-                            },
-                            behalten,
-                        )
-                    });
-                    ((id, anzahl), teil)
-                })
-                .collect();
-            let mut meldung = String::new();
-            for (key, ergebnis) in fehlt {
-                match ergebnis {
-                    Ok((teil, behalten)) => {
-                        if let Some(alle) = behalten.filter(|_| sortiert.len() < 64) {
-                            sortiert.insert(teil.id, alle);
-                        }
-                        cache.insert(key, teil);
-                    }
-                    Err(err) => meldung = err,
-                }
-            }
-            if sender
-                .send(Ok(abschliessen(
-                    &auftrag,
-                    auftrag
-                        .iter()
-                        .filter_map(|key| cache.get(key).cloned())
-                        .collect(),
-                    meldung,
-                )))
-                .is_err()
-            {
-                break;
-            }
-            ctx.request_repaint();
-        }
-    });
-    Lader { ziel, ausgabe }
 }
 
 pub fn abschliessen(

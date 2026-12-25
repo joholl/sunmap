@@ -1,15 +1,16 @@
+#![cfg_attr(test, allow(dead_code))]
+
 mod daten;
 mod gpu;
 mod messung;
 mod qualitaet;
 mod sonne;
 mod touch;
-#[cfg(target_arch = "wasm32")]
 mod web;
-use eframe::egui::{self, pos2, Color32, Rect, RichText, Sense, Slider, Stroke, Vec2};
+use egui::{pos2, Color32, Rect, RichText, Sense, Slider, Stroke, Vec2};
 use glam::{Mat4, Vec3};
 use sonne::{datum, stand, zeit, Filter, Phase, Probe, Tag};
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
 const GOLD: Color32 = Color32::from_rgb(255, 207, 108);
 const MINT: Color32 = Color32::from_rgb(156, 224, 192);
@@ -29,7 +30,6 @@ impl Farbe {
 #[derive(Clone, PartialEq, Eq, Default)]
 struct Wahl {
     modus: usize,
-    neubau: bool,
     tag: usize,
     minute: i64,
     rechner: Filter,
@@ -43,35 +43,23 @@ struct Kamera {
     drehung: f32,
     neigung: f32,
 }
-impl Default for Kamera {
-    fn default() -> Self {
+impl Kamera {
+    fn neu(ziel: Vec3) -> Self {
         Self {
             perspektive: true,
-            #[cfg(not(target_arch = "wasm32"))]
-            ziel: Vec3::new(-1., -11., 3.),
-            #[cfg(target_arch = "wasm32")]
-            ziel: web::ziel(),
-            breite: if cfg!(target_arch = "wasm32") {
-                260.
-            } else {
-                65.
-            },
+            ziel,
+            breite: 260.,
             drehung: 1.35,
             neigung: 0.8,
         }
     }
-}
-impl Kamera {
     fn draufsicht(&mut self) {
         self.perspektive = false;
         self.drehung = 0.;
         self.neigung = std::f32::consts::FRAC_PI_2;
     }
     fn grenzen() -> [f32; 4] {
-        #[cfg(target_arch = "wasm32")]
-        return web::grenzen();
-        #[cfg(not(target_arch = "wasm32"))]
-        [-1739.1, -1467.8, 1260.9, 1532.2]
+        web::grenzen()
     }
     fn achsen(&self) -> (Vec3, Vec3) {
         let (sin, cos) = self.drehung.sin_cos();
@@ -164,7 +152,7 @@ struct Sunmap {
     werte: Option<[f32; 2]>,
     skala: Option<[f32; 2]>,
     skala_lesen: Option<std::sync::mpsc::Receiver<Option<[f32; 2]>>>,
-    lader: daten::Lader,
+    lader: web::Lader,
     wolke: Option<Arc<daten::Wolke>>,
     kacheln: Option<daten::Ausschnitt>,
     gebiet_wechseln: bool,
@@ -364,7 +352,8 @@ fn bereich(
 }
 
 impl Sunmap {
-    fn neu(cc: &eframe::CreationContext<'_>, pfad: PathBuf) -> Self {
+    #[cfg(target_arch = "wasm32")]
+    fn neu(cc: &eframe::CreationContext<'_>) -> Self {
         let gpu = cc.wgpu_render_state.as_ref().unwrap();
         let adapter = gpu.adapter.get_info();
         eprintln!("Sunmap: {}", adapter.name);
@@ -387,7 +376,7 @@ impl Sunmap {
             menue: false,
             touch: Default::default(),
             mobil: false,
-            lader: daten::starten(pfad, ctx.clone()),
+            lader: web::starten(ctx.clone()),
             messort: None,
             messung: None,
             lesen: None,
@@ -403,7 +392,7 @@ impl Sunmap {
             sichtradius: 0.,
             groesse: 1.,
             meldung: String::new(),
-            kamera: Kamera::default(),
+            kamera: Kamera::neu(web::ziel()),
             wahl: Wahl {
                 tag: 171,
                 minute: 960,
@@ -586,7 +575,6 @@ impl Sunmap {
     }
     fn bedienung(&mut self, ui: &mut egui::Ui) {
         let logo = RichText::new("Sunmap").size(25.).color(MINT);
-        #[cfg(target_arch = "wasm32")]
         if ui
             .add(egui::Label::new(logo).sense(Sense::click()))
             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -595,18 +583,8 @@ impl Sunmap {
         {
             web::neu_laden();
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        ui.heading(logo);
-        #[cfg(not(target_arch = "wasm32"))]
-        ui.label("Reutern   /   2026");
-        #[cfg(target_arch = "wasm32")]
         ui.label(web::titel());
         ui.separator();
-        #[cfg(not(target_arch = "wasm32"))]
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.wahl.neubau, false, "Bestand");
-            ui.selectable_value(&mut self.wahl.neubau, true, "Neubau");
-        });
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.farbe, Farbe::Farbig, "Farbig");
             ui.selectable_value(&mut self.farbe, Farbe::Hoehe, "Höhe");
@@ -764,15 +742,8 @@ impl Sunmap {
             ui.selectable_value(&mut self.kamera.perspektive, false, "Orthografisch");
         });
         ui.horizontal(|ui| {
-            if ui
-                .button(if cfg!(target_arch = "wasm32") {
-                    "Ort"
-                } else {
-                    "Hof"
-                })
-                .clicked()
-            {
-                self.kamera = Kamera::default()
+            if ui.button("Ort").clicked() {
+                self.kamera = Kamera::neu(web::ziel())
             }
             if ui.button("Nord").clicked() {
                 self.kamera.draufsicht();
@@ -884,6 +855,7 @@ impl Sunmap {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
 impl eframe::App for Sunmap {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let gpu = frame.wgpu_render_state().unwrap();
@@ -898,30 +870,24 @@ impl eframe::App for Sunmap {
                 Err(_) => self.lesen = None,
             }
         }
-        if let Some(daten) = self.lader.ausgabe.try_iter().last() {
-            match daten {
-                Ok(wolke) => {
-                    self.meldung = wolke.meldung.clone();
-                    let gleiche_details = self
-                        .wolke
-                        .as_ref()
-                        .is_some_and(|alt| alt.analyse_ids().eq(wolke.analyse_ids()));
-                    self.wolke = Some(wolke);
-                    self.messort = None;
-                    self.messung = None;
-                    self.lesen = None;
-                    self.werte = None;
-                    if !gleiche_details {
-                        self.zuletzt = None
-                    }
-                }
-                Err(err) => self.meldung = err,
+        if let Some(wolke) = self.lader.ausgabe.take() {
+            self.meldung = wolke.meldung.clone();
+            let gleiche_details = self
+                .wolke
+                .as_ref()
+                .is_some_and(|alt| alt.analyse_ids().eq(wolke.analyse_ids()));
+            self.wolke = Some(wolke);
+            self.messort = None;
+            self.messung = None;
+            self.lesen = None;
+            self.werte = None;
+            if !gleiche_details {
+                self.zuletzt = None
             }
         }
         let format = ctx.screen_rect();
         self.mobil = format.width() < 560.
             || (format.height() < 560. && ctx.input(|eingabe| eingabe.has_touch_screen()));
-        #[cfg(target_arch = "wasm32")]
         if web::touchgeraet() {
             self.mobil = true;
         }
@@ -947,10 +913,7 @@ impl eframe::App for Sunmap {
                 if !beruehrung && !self.menue {
                     self.kamera.karte(ui, &antwort);
                 }
-                #[cfg(target_arch = "wasm32")]
                 let aktualisieren = web::aktualisieren(self.kamera.ziel);
-                #[cfg(not(target_arch = "wasm32"))]
-                let aktualisieren = false;
                 let radius =
                     self.kamera.boden(feld, feld.right_top()).length() * self.kamera.breite;
                 self.sichtradius = radius;
@@ -1048,7 +1011,7 @@ impl eframe::App for Sunmap {
                     licht: [0.; 4],
                     lod: [budget.zeichnen, f32::from(ohne_details), self.groesse, 0.],
                     optionen: [
-                        self.wahl.neubau as u32,
+                        0,
                         self.farbe.shader(self.wahl.modus, self.energie),
                         0,
                         self.wahl.filter,
@@ -1071,7 +1034,6 @@ impl eframe::App for Sunmap {
                     }
                 });
                 let ort = maus.map(|maus| (maus, feld, matrix));
-                #[cfg(target_arch = "wasm32")]
                 let ort = ort.filter(|_| !web::laedt());
                 let ort = ort.filter(|_| !wartet);
                 if neu || ort != self.messort {
@@ -1079,14 +1041,7 @@ impl eframe::App for Sunmap {
                     self.lesen = None;
                     self.werte = None;
                     self.messung = ort.and_then(|(maus, _, _)| {
-                        messung::Messung::suchen(
-                            &wolke,
-                            matrix,
-                            feld,
-                            maus,
-                            self.wahl.neubau,
-                            self.wahl.filter,
-                        )
+                        messung::Messung::suchen(&wolke, matrix, feld, maus, self.wahl.filter)
                     });
                     ctx.request_repaint();
                 }
@@ -1245,7 +1200,7 @@ impl eframe::App for Sunmap {
                                 self.wahl.filter = u32::MAX;
                             }
                             if leer && ui.button("Zum Startpunkt").clicked() {
-                                self.kamera = Kamera::default();
+                                self.kamera = Kamera::neu(web::ziel());
                             }
                         },
                     );
@@ -1345,7 +1300,7 @@ impl eframe::App for Sunmap {
 fn projektionen() {
     let feld = Rect::from_min_size(pos2(256., 0.), Vec2::new(960., 640.));
     let maus = feld.center() + Vec2::new(170., -80.);
-    let mut kamera = Kamera::default();
+    let mut kamera = Kamera::neu(Vec3::new(0., 0., 3.));
     let (rechts, oben) = kamera.achsen();
     for perspektive in [true, false] {
         kamera.perspektive = perspektive;
@@ -1361,7 +1316,7 @@ fn projektionen() {
         assert!((clip.x - 340. / 960.).abs() < 0.001 && (clip.y - 0.25).abs() < 0.001);
         let wolke = daten::Wolke {
             kacheln: vec![daten::Kachel {
-                id: 437,
+                id: 17 | (14 << 16),
                 fein: true,
                 luftbild: None,
                 punkte: Arc::new(vec![[punkt.x, punkt.y, 96002., 96002.]]),
@@ -1371,34 +1326,7 @@ fn projektionen() {
             breite: 100.,
             meldung: String::new(),
         };
-        let treffer =
-            messung::Messung::suchen(&wolke, matrix, feld, maus, false, u32::MAX).unwrap();
+        let treffer = messung::Messung::suchen(&wolke, matrix, feld, maus, u32::MAX).unwrap();
         assert_eq!(treffer.punkte, vec![(0, 0)]);
     }
-}
-
-#[cfg(target_arch = "wasm32")]
-fn main() {}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn main() -> eframe::Result {
-    let pfad = std::env::args_os()
-        .nth(1)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../haus/geodaten/lasermap")
-        });
-    let optionen = eframe::NativeOptions {
-        renderer: eframe::Renderer::Wgpu,
-        depth_buffer: 32,
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1250., 820.])
-            .with_min_inner_size([640., 480.]),
-        ..Default::default()
-    };
-    eframe::run_native(
-        "Sunmap · Reutern",
-        optionen,
-        Box::new(move |cc| Ok(Box::new(Sunmap::neu(cc, pfad)))),
-    )
 }
