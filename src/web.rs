@@ -139,7 +139,8 @@ pub async fn anzeigen(
 
 #[derive(Clone)]
 pub struct Lader {
-    generation: Rc<Cell<u64>>,
+    naechster: Rc<RefCell<Option<Ausschnitt>>>,
+    aktiv: Rc<Cell<bool>>,
     cache: Rc<RefCell<HashMap<usize, (usize, Kachel)>>>,
     pub ausgabe: Rc<Cell<Option<Arc<Wolke>>>>,
     ctx: egui::Context,
@@ -147,7 +148,8 @@ pub struct Lader {
 pub fn starten(ctx: egui::Context) -> Lader {
     let _ = KONTEXT.set(ctx.clone());
     Lader {
-        generation: Default::default(),
+        naechster: Default::default(),
+        aktiv: Default::default(),
         cache: Default::default(),
         ausgabe: Default::default(),
         ctx,
@@ -171,7 +173,9 @@ impl Lader {
     }
 
     async fn laden(&self, id: usize, anzahl: usize, seite: usize) -> Result<Kachel, JsValue> {
-        let alt = self.cache.borrow().get(&id).map(|(_, teil)| teil.clone());
+        let bisher = self.cache.borrow().get(&id).cloned();
+        let nur_bild = bisher.as_ref().is_some_and(|(ziel, _)| *ziel == anzahl);
+        let alt = bisher.map(|(_, teil)| teil);
         let [spalte, zeile] = raster(id);
         let [km_ost, km_nord] = [spalte, zeile].map(|wert| wert.div_euclid(10));
         let index = (spalte.rem_euclid(10) + 10 * zeile.rem_euclid(10)) as usize;
@@ -184,7 +188,7 @@ impl Lader {
             km_ost,
             km_nord,
             index,
-            anzahl,
+            if nur_bild { start } else { anzahl },
             start,
             if luftbild.is_none() { seite } else { 0 },
         )
@@ -204,9 +208,12 @@ impl Lader {
             let bild = bild.unchecked_into::<js_sys::Uint8Array>();
             (bild.length() as usize == seite * seite * 4).then(|| Arc::new(bild.to_vec()))
         });
-        if daten.is_empty() && start >= anzahl {
+        if daten.is_empty() {
             if let Some(mut teil) = alt {
                 teil.luftbild = luftbild;
+                if !nur_bild {
+                    teil.fein = anzahl == usize::MAX;
+                }
                 return Ok(teil);
             }
         }
@@ -225,7 +232,6 @@ impl Lader {
                 (zahl(0) + links) as f32 / 1000.,
                 (zahl(3) + unten) as f32 / 1000.,
                 code,
-                code,
             ]
         }));
         Ok(Kachel {
@@ -237,111 +243,120 @@ impl Lader {
     }
 
     pub fn anfordern(&self, wunsch: Ausschnitt) {
-        let karte = wunsch.ids.is_empty();
-        LAEDT.set(karte);
-        let generation = self.generation.get() + 1;
-        self.generation.set(generation);
+        LAEDT.set(wunsch.ids.is_empty());
+        self.naechster.replace(Some(wunsch));
+        if self.aktiv.replace(true) {
+            return;
+        }
         let lader = self.clone();
         wasm_bindgen_futures::spawn_local(async move {
-            if lader.generation.get() != generation {
-                return;
+            while let Some(wunsch) = lader.naechster.replace(None) {
+                lader.ausfuehren(wunsch).await;
             }
-            let mut meldung = String::new();
-            let mut plan = wunsch.plan();
-            if karte {
-                let ziel = glam::Vec2::from(MITTE.get()) + glam::Vec2::from(daten::ecke(0));
-                plan.sort_by_cached_key(|&(id, _)| {
-                    let mitte = glam::Vec2::from(daten::ecke(id)) + glam::Vec2::splat(50.);
-                    mitte.distance_squared(ziel).to_bits()
-                });
-            }
-            let aktiv: HashMap<_, _> = plan.iter().copied().collect();
-            let mobil = touchgeraet();
-            let bildseite = |ziel| match ziel {
-                0..=16384 if mobil => 125,
-                16385..=65536 if mobil => 250,
-                _ => 500,
-            };
-            let bilder_pruefen = BILDER_PRUEFEN.replace(false);
-            lader.cache.borrow_mut().retain(|id, (bisher, teil)| {
-                if bilder_pruefen && teil.luftbild.is_none() {
-                    return false;
-                }
-                let Some(&ziel) = aktiv.get(id) else {
-                    return false;
-                };
-                if teil.punkte.len() >= ziel {
-                    if teil.punkte.len() > ziel * 2 {
-                        teil.punkte = Arc::new(teil.punkte[..ziel].to_vec());
-                        *bisher = ziel;
-                    }
-                    teil.fein = false;
-                } else if teil.punkte.len() < *bisher {
-                    teil.fein = ziel == usize::MAX;
-                }
-                true
+            lader.aktiv.set(false);
+            LAEDT.set(false);
+        });
+    }
+
+    async fn ausfuehren(&self, wunsch: Ausschnitt) {
+        let karte = wunsch.ids.is_empty();
+        let mut meldung = String::new();
+        let mut plan = wunsch.plan();
+        if karte {
+            let ziel = glam::Vec2::from(MITTE.get()) + glam::Vec2::from(daten::ecke(0));
+            plan.sort_by_cached_key(|&(id, _)| {
+                let mitte = glam::Vec2::from(daten::ecke(id)) + glam::Vec2::splat(50.);
+                mitte.distance_squared(ziel).to_bits()
             });
-            let mut erste_anzeige = karte && !lader.cache.borrow().is_empty();
-            let mut zuletzt = 0.;
-            for grenze in [4096, 32768, usize::MAX] {
-                if !karte && grenze != usize::MAX {
-                    continue;
+        }
+        let aktiv: HashMap<_, _> = plan.iter().copied().collect();
+        let mobil = touchgeraet();
+        let bildseite = |ziel| match ziel {
+            0..=16384 if mobil => 125,
+            16385..=65536 if mobil => 250,
+            _ => 500,
+        };
+        let bilder_pruefen = BILDER_PRUEFEN.replace(false);
+        self.cache.borrow_mut().retain(|id, (bisher, teil)| {
+            if bilder_pruefen && teil.luftbild.is_none() {
+                return false;
+            }
+            let Some(&ziel) = aktiv.get(id) else {
+                return false;
+            };
+            if teil.punkte.len() >= ziel {
+                if teil.punkte.len() > ziel * 2 {
+                    teil.punkte = Arc::new(teil.punkte[..ziel].to_vec());
+                    *bisher = ziel;
                 }
-                let mut fehlt = Vec::new();
-                for &(id, ziel) in &plan {
-                    let mut anzahl = ziel.min(grenze);
-                    let seite = bildseite(ziel);
-                    if let Some((bisher, teil)) = lader.cache.borrow().get(&id) {
-                        if teil.punkte.len() >= anzahl || teil.punkte.len() < *bisher {
-                            if teil
-                                .luftbild
-                                .as_ref()
-                                .is_none_or(|bild| bild.len() == seite * seite * 4)
-                            {
-                                continue;
-                            }
-                            anzahl = *bisher;
-                        }
-                    }
-                    fehlt.push((id, anzahl, seite));
-                }
-                if fehlt.is_empty() {
-                    continue;
-                }
-                if erste_anzeige {
-                    lader.zeigen(&plan, "");
-                    erste_anzeige = false;
-                }
-                let mut abrufe = stream::iter(fehlt)
-                    .map(|(id, anzahl, seite)| {
-                        let ziel = &lader;
-                        async move { (id, anzahl, ziel.laden(id, anzahl, seite).await) }
-                    })
-                    .buffer_unordered(4);
-                while let Some((id, anzahl, antwort)) = abrufe.next().await {
-                    if lader.generation.get() != generation {
-                        return;
-                    }
-                    match antwort {
-                        Ok(teil) => {
-                            lader.cache.borrow_mut().insert(id, (anzahl, teil));
-                        }
-                        Err(_) => {
-                            meldung = "Kachel konnte nicht geladen werden".into();
+                teil.fein = false;
+            } else if teil.punkte.len() < *bisher {
+                teil.fein = ziel == usize::MAX;
+            }
+            true
+        });
+        let mut erste_anzeige = karte && !self.cache.borrow().is_empty();
+        let mut zuletzt = 0.;
+        for grenze in [4096, 32768, usize::MAX] {
+            if !karte && grenze != usize::MAX {
+                continue;
+            }
+            let mut fehlt = Vec::new();
+            for &(id, ziel) in &plan {
+                let mut anzahl = ziel.min(grenze);
+                let seite = bildseite(ziel);
+                if let Some((bisher, teil)) = self.cache.borrow().get(&id) {
+                    if teil.punkte.len() >= anzahl || teil.punkte.len() < *bisher {
+                        if teil
+                            .luftbild
+                            .as_ref()
+                            .is_none_or(|bild| bild.len() == seite * seite * 4)
+                        {
                             continue;
                         }
-                    }
-                    if karte && js_sys::Date::now() - zuletzt >= 32. {
-                        lader.zeigen(&plan, &meldung);
-                        zuletzt = js_sys::Date::now();
+                        anzahl = *bisher;
                     }
                 }
+                fehlt.push((id, anzahl, seite));
             }
-            if lader.generation.get() == generation {
-                LAEDT.set(false);
-                lader.zeigen(&plan, &meldung);
+            if fehlt.is_empty() {
+                continue;
             }
-        });
+            if erste_anzeige {
+                self.zeigen(&plan, "");
+                erste_anzeige = false;
+            }
+            let offen = fehlt
+                .into_iter()
+                .take_while(|_| self.naechster.borrow().is_none());
+            let mut abrufe = stream::iter(offen)
+                .map(|(id, anzahl, seite)| async move {
+                    (id, anzahl, self.laden(id, anzahl, seite).await)
+                })
+                .buffer_unordered(4);
+            while let Some((id, anzahl, antwort)) = abrufe.next().await {
+                match antwort {
+                    Ok(teil) => {
+                        self.cache.borrow_mut().insert(id, (anzahl, teil));
+                    }
+                    Err(_) => {
+                        meldung = "Kachel konnte nicht geladen werden".into();
+                        continue;
+                    }
+                }
+                if karte
+                    && self.naechster.borrow().is_none()
+                    && js_sys::Date::now() - zuletzt >= 32.
+                {
+                    self.zeigen(&plan, &meldung);
+                    zuletzt = js_sys::Date::now();
+                }
+            }
+            if self.naechster.borrow().is_some() {
+                return;
+            }
+        }
+        self.zeigen(&plan, &meldung);
     }
 }
 

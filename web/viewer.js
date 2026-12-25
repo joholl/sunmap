@@ -98,7 +98,8 @@ export async function starten({id:bezug,ost,nord,lat,lon,zielX,zielY,kilometer})
     const hoehe = await boden(bezug,zielX,zielY);
     globalThis.lese_teil = async (deltaOst,deltaNord,index,anzahl,start=0,bildseite=500) => {
         const id = `${ost+deltaOst}_${nord+deltaNord}`;
-        return Promise.all([punktdaten(id,index,anzahl,start),bildseite ? ausschnitt(id,index,bildseite) : null]);
+        const punkte = start === anzahl ? new Uint8Array() : punktdaten(id,index,anzahl,start);
+        return Promise.all([punkte,bildseite ? ausschnitt(id,index,bildseite) : null]);
     };
     await init();
     erweitern(kilometer);

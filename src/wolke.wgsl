@@ -7,7 +7,8 @@ struct Bild {
     optionen: vec4<u32>,
 }
 @group(0) @binding(0) var<uniform> bild: Bild;
-@group(0) @binding(1) var<storage,read> punkte: array<vec4<f32>>;
+struct Punkt { x:f32, y:f32, z:f32 }
+@group(0) @binding(1) var<storage,read> punkte: array<Punkt>;
 @group(0) @binding(2) var<storage,read_write> tiefen: array<atomic<u32>>;
 @group(0) @binding(3) var<storage,read_write> stunden: array<vec2f>;
 @group(0) @binding(4) var<storage,read_write> liste: array<u32>;
@@ -19,9 +20,9 @@ struct Zeichenbefehl { ecken:u32, anzahl:atomic<u32>, start:u32, basis:u32 }
 @group(0) @binding(9) var<storage,read> skalaHoehe: vec2u;
 const nullpunkt=4194304u;
 
-fn position(punkt:vec4<f32>) -> vec4<f32> {
+fn position(punkt:Punkt) -> vec4<f32> {
     let code=i32(punkt.z);
-    return vec4f(punkt.xy,f32(code >> 5u)*0.001,f32(code & 31));
+    return vec4f(punkt.x,punkt.y,f32(code >> 5u)*0.001,f32(code & 31));
 }
 fn sichtbar(ort:vec4f)->bool {
     return (bild.optionen.w & (1u << u32(ort.w)))!=0u;
@@ -104,9 +105,9 @@ struct Ausgabe { @builtin(position) ort:vec4f, @location(0) farbe:vec3f }
     let mitte=(unten+oben)*0.5;
     let wert=clamp(3.+6.*(ort.z*1000.-mitte)/max(1000.,oben-unten),0.,5.999);
     aus.farbe=mix(farben[u32(wert)],farben[u32(wert)+1u],fract(wert));
-    let sonne=vec3f(1.,.89,.68);
     if(palette==2u){
-        aus.farbe=sonne;
+        let grund=mix(vec3f(.46,.35,.26),vec3f(.88,.69,.40),wert/6.);
+        aus.farbe=select(grund,grund+vec3f(.07,.05,.03),ort.w==6.);
     }else if(palette==1u){
         let seite=textureDimensions(luftbild).x;
         if(seite>1u){
@@ -123,17 +124,13 @@ struct Ausgabe { @builtin(position) ort:vec4f, @location(0) farbe:vec3f }
     }
     let dauer=select(ergebnis[nummer].x,ergebnis[nummer].y,modus==3u);
     if(modus==1u){
-        let schatten=vec3f(.23,.34,.48);
-        if(palette==2u){
-            aus.farbe=select(schatten,sonne,dauer>0.);
-        }else{
-            aus.farbe=select(aus.farbe*vec3f(.35,.44,.6),mix(aus.farbe,sonne,.16),dauer>0.);
-        }
+        let sonne=vec3f(1.,.89,.68);
+        aus.farbe=select(aus.farbe*vec3f(.35,.44,.6),mix(aus.farbe,sonne,.16),dauer>0.);
     }else{
         var skala=array<vec3f,5>(vec3f(.16,.28,.68),vec3f(.16,.73,.82),vec3f(1.,.89,.38),vec3f(1.,.51,.24),vec3f(.85,.15,.26));
         let anteil=clamp(4.*dauer/max(.0001,bild.pixel.w),0.,3.9999);
         let analyse=mix(skala[u32(anteil)],skala[u32(anteil)+1u],fract(anteil));
-        aus.farbe=mix(aus.farbe,analyse,select(.68,1.,palette==2u));
+        aus.farbe=mix(aus.farbe,analyse,.68);
     }
     return aus;
 }

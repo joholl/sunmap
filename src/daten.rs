@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-pub type Punkt = [f32; 4];
+pub type Punkt = [f32; 3];
 pub fn progressiv<T: Copy>(punkte: &mut [T], ort: impl Fn(&T) -> [f32; 3]) {
     let mut zufall = 0x9e3779b9u32;
     for index in (1..punkte.len()).rev() {
@@ -239,6 +239,24 @@ impl Ausschnitt {
             }
         }
     }
+    pub fn mobil_begrenzen(&mut self) {
+        const BUDGET: u64 = 2_097_152;
+        let mut grenze = 256;
+        while grenze < ORIGINAL {
+            let bedarf: u64 = self
+                .karte
+                .iter()
+                .map(|&(_, anzahl)| anzahl.min(grenze * 2) as u64)
+                .sum();
+            if bedarf > BUDGET {
+                break;
+            }
+            grenze *= 2;
+        }
+        for (_, anzahl) in &mut self.karte {
+            *anzahl = (*anzahl).min(grenze);
+        }
+    }
     pub fn analyse_behalten(&mut self, vorher: &Self) {
         if !vorher.ids.is_empty() {
             self.ids.clone_from(&vorher.ids);
@@ -257,6 +275,21 @@ impl Ausschnitt {
         self
     }
 }
+#[test]
+fn mobilbudget_mit_analyse() {
+    let mut ausschnitt = Ausschnitt {
+        ids: vec![1],
+        karte: (0..200)
+            .map(|id| (id, if id == 0 { 512 } else { ORIGINAL }))
+            .collect(),
+    };
+    ausschnitt.mobil_begrenzen();
+    assert_eq!(ausschnitt.karte[0], (0, 512));
+    assert_eq!(ausschnitt.karte[2], (2, 8192));
+    assert!(ausschnitt.karte.iter().map(|teil| teil.1).sum::<usize>() <= 2_097_152);
+    assert_eq!(ausschnitt.plan()[0], (1, usize::MAX));
+}
+
 #[test]
 fn behalten_nur_im_sichtfeld() {
     let alt = Ausschnitt {
@@ -344,7 +377,7 @@ fn analyse_braucht_vollstaendige_bloecke() {
     let teil = |id, fein| Kachel {
         id,
         fein,
-        punkte: Arc::new(vec![[0.; 4]]),
+        punkte: Arc::new(vec![[0.; 3]]),
         luftbild: None,
     };
     for daten in [vec![teil(1, true)], vec![teil(1, true), teil(2, false)]] {

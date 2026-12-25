@@ -617,7 +617,7 @@ fn farben_und_modi_gpu() {
         vec![crate::daten::Kachel {
             id: 0,
             fein: true,
-            punkte: Arc::new(vec![[0., 0., 2., 2.]]),
+            punkte: Arc::new(vec![[0., 0., 2.]]),
             luftbild: Some(Arc::new([20, 80, 160, 255].repeat(4))),
         }],
         String::new(),
@@ -697,7 +697,18 @@ fn farben_und_modi_gpu() {
     let daten = lesen.slice(..).get_mapped_range();
     let pixel = bytemuck::cast_slice::<u8, [u8; 4]>(&daten);
     assert_eq!(pixel[0], [20, 80, 160, 255]);
-    assert_eq!(pixel[2], pixel[5]);
+    for (reihe, anteil) in [(3, 0.84), (6, 0.32), (9, 0.32)] {
+        for spalte in 1..3 {
+            for kanal in 0..3 {
+                let differenz = |start: usize| {
+                    f32::from(pixel[start + spalte][kanal]) - f32::from(pixel[start][kanal])
+                };
+                assert!((differenz(reihe) - anteil * differenz(0)).abs() <= 2.);
+            }
+        }
+    }
+    let [rot, gruen, blau, _] = pixel[2];
+    assert!(rot > gruen && gruen > blau && rot < 200);
     assert!(pixel[8][2] > pixel[8][0] && pixel[11][0] > pixel[11][2]);
     for zeile in pixel.chunks_exact(3) {
         assert!(zeile.iter().all(|wert| wert[3] == 255));
@@ -721,12 +732,12 @@ fn schatten_gpu() {
         res.get_mut::<Grafik>().unwrap().speicher = None;
         let wolke = Arc::new(Wolke {
             kacheln: vec![
-                [0., 0., hindernis, hindernis],
-                [-5., 0., 2., 2.],
-                [5., 0., 2., 2.],
-                [-15., 0., 2., 2.],
-                [0., 5., 320014., 320014.],
-                [-5., 5., 2., 2.],
+                [0., 0., hindernis],
+                [-5., 0., 2.],
+                [5., 0., 2.],
+                [-15., 0., 2.],
+                [0., 5., 320014.],
+                [-5., 5., 2.],
             ]
             .into_iter()
             .enumerate()
@@ -819,7 +830,7 @@ fn schatten_gpu() {
             luftbild: None,
             id: 8,
             fein: false,
-            punkte: Arc::new(vec![[10., 10., 2., 2.]]),
+            punkte: Arc::new(vec![[10., 10., 2.]]),
         });
         let wechsel = Auftrag {
             bild: Bild {
@@ -890,7 +901,7 @@ fn schatten_gpu() {
             id: 42,
             fein: false,
             luftbild: None,
-            punkte: Arc::new(vec![[0., 0., 2., 2.]; 512]),
+            punkte: Arc::new(vec![[0., 0., 2.]; 512]),
         }],
         String::new(),
     );

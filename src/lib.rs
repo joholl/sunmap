@@ -935,6 +935,9 @@ impl eframe::App for Sunmap {
                         ids.punkte_behalten(alt);
                     }
                 }
+                if self.mobil && self.qualitaet.modus == qualitaet::Modus::Auto {
+                    ids.mobil_begrenzen();
+                }
                 if self.wahl.modus != 0 {
                     if self.wahl.modus == 2 && !self.gebiet_wechseln {
                         if let Some(alt) = &self.kacheln {
@@ -1319,7 +1322,7 @@ fn projektionen() {
                 id: 17 | (14 << 16),
                 fein: true,
                 luftbild: None,
-                punkte: Arc::new(vec![[punkt.x, punkt.y, 96002., 96002.]]),
+                punkte: Arc::new(vec![[punkt.x, punkt.y, 96002.]]),
             }],
             fein: 1,
             mitte: [0.; 2],
