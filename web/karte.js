@@ -9,8 +9,11 @@ const nachUtm = punkt => ol.proj.transform(punkt,'EPSG:3857',utm);
 const start = nachKarte([622000,5367500]);
 const ansicht = new ol.View({center:start, zoom:13.6, minZoom:7, maxZoom:20, enableRotation:false,
     extent:ol.proj.transformExtent([8.9,47.16,13.9,50.59],'EPSG:4326','EPSG:3857')});
-const strasse = new ol.layer.Tile({source:new ol.source.OSM()});
+const strasse = new ol.layer.Tile({source:new ol.source.OSM({
+    attributions:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap-Mitwirkende</a>'
+})});
 const foto = new ol.layer.Tile({visible:false,source:new ol.source.TileWMS({
+    attributions:'© Bayerische Vermessungsverwaltung · DOP20 · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>',
     url:'https://geoservices.bayern.de/od/wms/dop/v1/dop20',projection:utm,
     params:{LAYERS:'by_dop20c',FORMAT:'image/jpeg',STYLES:''},crossOrigin:'anonymous'
 })});
@@ -95,12 +98,13 @@ function zeichnen() {
         const rand = touchZiele.matches ? 23 : 17;
         if (pixelX<rand || pixelY<rand || pixelX>breite-rand || pixelY>hoehe-rand) continue;
         const taste = document.createElement('button');
+        const direkt = lokal.has(id) && !auswahl.has(id);
         taste.className = lokal.has(id) ? 'kachel geladen' : 'kachel';
-        taste.title = `${id} · ${lokal.has(id)?'Lokal gespeichert':groessen.get(id)?mb(groessen.get(id)):'Zum Download auswählen'}`;
+        taste.title = `${id} · ${direkt?'In 3D öffnen':auswahl.has(id)?'Auswahl aufheben':groessen.get(id)?mb(groessen.get(id)):'Zum Download auswählen'}`;
         taste.setAttribute('aria-label',taste.title);
-        taste.setAttribute('aria-pressed',String(auswahl.has(id)));
+        if (!direkt) taste.setAttribute('aria-pressed',String(auswahl.has(id)));
         taste.append(lucide.createElement(auswahl.has(id)?lucide.icons.Check:lokal.has(id)?lucide.icons.Box:lucide.icons.Download));
-        taste.onclick = () => waehlen(teil,mitte(teil));
+        taste.onclick = () => direkt ? starten({...teil,zielX:ost,zielY:nord}) : waehlen(teil,mitte(teil));
         const symbol = new ol.Overlay({element:taste,position:nachKarte([ost,nord]),positioning:'center-center'});
         karte.addOverlay(symbol);
         symbole.push(symbol);
@@ -160,7 +164,7 @@ function kilometer() {
 }
 
 function anzeigen(drei) {
-    for (const teil of document.querySelectorAll('#plan,header,aside,section,footer')) teil.inert=drei;
+    for (const teil of document.querySelectorAll('#plan,header,aside,section')) teil.inert=drei;
     rahmen.hidden = !drei;
     rahmen.style.visibility = '';
     element('nav').hidden = !drei;
@@ -209,15 +213,15 @@ function ende() {
     zeichnen();
 }
 
-knopf.onclick = async () => {
+async function starten(direkt) {
     if (aktiv) return;
-    const teile = [...auswahl.values()];
+    const teile = direkt ? [direkt] : [...auswahl.values()];
     if (!teile.length) return anzeigen(true);
     meldung();
     aktiv = new AbortController();
     const {signal} = aktiv;
-    element('#auswahl').hidden = true;
-    element('#fortschritt').hidden = false;
+    element('#auswahl').hidden = !direkt;
+    element('#fortschritt').hidden = Boolean(direkt);
     element('#phase').textContent = '3D-Ansicht vorbereiten';
     element('#detail').textContent = '';
     element('progress').value = 0;
@@ -225,7 +229,7 @@ knopf.onclick = async () => {
         const adapter = await navigator.gpu?.requestAdapter();
         signal.throwIfAborted();
         if (!adapter) throw new Error('WebGPU ist nicht verfügbar. Bitte Hardwarebeschleunigung prüfen.');
-        const downloads = teile.filter(teil=>!lokal.has(teil.id)||ohneBild.has(teil.id));
+        const downloads = direkt ? [] : teile.filter(teil=>!lokal.has(teil.id)||ohneBild.has(teil.id));
         for (const [index,teil] of downloads.entries()) {
             aktiv.schritt = `${index+1} / ${downloads.length}`;
             const meta=await auftrag(teil,false,signal);
@@ -236,6 +240,7 @@ knopf.onclick = async () => {
         element('#phase').textContent = '3D-Ansicht vorbereiten';
         element('#detail').textContent = '';
         element('progress').removeAttribute('value');
+        if (direkt) ergaenzen = false;
         await oeffnen(teile[0],signal);
         auswahl.clear();
     } catch (err) {
@@ -248,7 +253,9 @@ knopf.onclick = async () => {
         }
         ende();
     }
-};
+}
+knopf.onclick = () => starten();
+element('#logo, header strong').onclick = () => location.reload();
 element('#abbruch').onclick = () => aktiv?.abort();
 element('#leeren').onclick = () => {auswahl.clear();meldung();zeichnen();};
 function zurKarte(erweitern) {
@@ -271,7 +278,7 @@ for (const name of ['strasse','foto']) {
     element('#'+name).onclick = () => {
         foto.setVisible(name==='foto');
         strasse.setVisible(name==='strasse');
-        for (const taste of document.querySelectorAll('header button')) taste.setAttribute('aria-pressed',String(taste.id===name));
+        for (const taste of document.querySelectorAll('#strasse,#foto')) taste.setAttribute('aria-pressed',String(taste.id===name));
         gitter.changed();
     };
 }

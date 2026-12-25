@@ -11,7 +11,7 @@
 <script type="module" src="karte.js"></script>
 <body>
 <main id="plan" tabindex="0" aria-label="Gebiet auswählen"></main>
-<header><strong><i data-lucide="sunrise"></i>Sunmap</strong>
+<header><button id="logo" aria-label="Sunmap neu laden"><strong><i data-lucide="sunrise"></i>Sunmap</strong></button>
     <button id="strasse" aria-pressed="true">Karte</button><button id="foto" aria-pressed="false">Luftbild</button>
 </header>
 <aside>
@@ -32,6 +32,5 @@
 </section>
 <iframe hidden title="Sunmap 3D"></iframe>
 <nav hidden><button id="wechsel"><i data-lucide="map"></i>2D-Karte</button><button id="ergaenzen" title="Weitere Kacheln herunterladen"><i data-lucide="download"></i></button></nav>
-<footer>Laserscan und DOP20 © Bayerische Vermessungsverwaltung · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></footer>
 </body>
 </html>

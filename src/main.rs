@@ -585,7 +585,18 @@ impl Sunmap {
         }
     }
     fn bedienung(&mut self, ui: &mut egui::Ui) {
-        ui.heading(RichText::new("Sunmap").size(25.).color(MINT));
+        let logo = RichText::new("Sunmap").size(25.).color(MINT);
+        #[cfg(target_arch = "wasm32")]
+        if ui
+            .add(egui::Label::new(logo).sense(Sense::click()))
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("Sunmap neu laden")
+            .clicked()
+        {
+            web::neu_laden();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        ui.heading(logo);
         #[cfg(not(target_arch = "wasm32"))]
         ui.label("Reutern   /   2026");
         #[cfg(target_arch = "wasm32")]
@@ -1154,35 +1165,38 @@ impl eframe::App for Sunmap {
                     ctx.request_repaint();
                 }
                 let feld = eingabe;
-                if self.farbe == Farbe::Farbig && !wolke.kacheln.is_empty() {
-                    let fehlt = wolke.kacheln.iter().any(|teil| teil.luftbild.is_none());
-                    let mut text = if feld.width() < 300. {
-                        "© Bayerische\nVermessungsverwaltung\nDOP20 · CC BY 4.0"
+                let mut legendenabstand = 0.;
+                if !wolke.kacheln.is_empty() {
+                    let farbig = self.farbe == Farbe::Farbig;
+                    let mit_bild =
+                        farbig && wolke.kacheln.iter().any(|teil| teil.luftbild.is_some());
+                    let fehlt = farbig && wolke.kacheln.iter().any(|teil| teil.luftbild.is_none());
+                    let daten = if mit_bild {
+                        "Laserscan + DOP20"
                     } else {
-                        "© Bayerische Vermessungsverwaltung\nDOP20 · CC BY 4.0"
-                    }
-                    .to_owned();
+                        "Laserscan"
+                    };
+                    let mut text =
+                        format!("© Bayerische Vermessungsverwaltung · {daten} · CC BY 4.0");
                     if fehlt {
                         text.push_str("\nLuftbild fehlt · Ersatz: Höhe");
                     }
-                    let hoehe = 14. + 16. * text.lines().count() as f32;
-                    let unten = if self.wahl.modus == 0 { 12. } else { 68. };
-                    let rand = feld.left_bottom() + egui::vec2(12., -unten - hoehe);
-                    ui.painter().rect_filled(
-                        Rect::from_min_size(
-                            rand,
-                            egui::vec2((feld.width() - 24.).clamp(1., 270.), hoehe),
-                        ),
-                        4.,
-                        Color32::from_black_alpha(210),
-                    );
-                    ui.painter().text(
-                        rand + egui::vec2(8., hoehe / 2.),
-                        egui::Align2::LEFT_CENTER,
+                    let farbe = Color32::from_gray(238);
+                    let label = ui.painter().layout(
                         text,
-                        egui::FontId::proportional(12.),
-                        Color32::WHITE,
+                        egui::FontId::proportional(10.),
+                        farbe,
+                        (feld.width() - 12.).max(1.),
                     );
+                    let groesse = label.size() + egui::vec2(8., 4.);
+                    legendenabstand = groesse.y;
+                    let rand = feld.right_bottom() - groesse - egui::vec2(2., 2.);
+                    ui.painter().rect_filled(
+                        Rect::from_min_size(rand, groesse),
+                        2.,
+                        Color32::from_black_alpha(143),
+                    );
+                    ui.painter().galley(rand + egui::vec2(4., 2.), label, farbe);
                 }
                 if self.farbe == Farbe::Hoehe || self.wahl.filter != u32::MAX {
                     if let Some(lesen) = &self.skala_lesen {
@@ -1273,7 +1287,7 @@ impl eframe::App for Sunmap {
                 };
                 let legende = |modus: usize, text: String, unten: f32, skala: bool| {
                     let boxen = Rect::from_min_size(
-                        feld.left_bottom() + egui::vec2(14., -unten),
+                        feld.left_bottom() + egui::vec2(14., -unten - legendenabstand),
                         egui::vec2((feld.width() - 28.).clamp(1., 250.), 48.),
                     );
                     ui.painter()

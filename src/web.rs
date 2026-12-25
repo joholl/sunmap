@@ -323,6 +323,7 @@ impl Ladeziel {
 #[wasm_bindgen]
 extern "C" {
     pub fn touchgeraet() -> bool;
+    pub fn neu_laden();
     #[wasm_bindgen(catch)]
     async fn lese_teil(
         ost: i32,

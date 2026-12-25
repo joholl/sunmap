@@ -9,7 +9,7 @@ Sunmap läuft im Browser. Du brauchst keine Installation und kein Konto, aber ei
 1. Verschiebe die Karte zu deinem Ziel und zoome hinein, bis das Kilometerraster erscheint. Mit **Luftbild** findest du einzelne Gebäude leichter.
 2. Klicke auf das Haus oder Grundstück, das du untersuchen möchtest. Dieser Punkt wird die Mitte der 3D-Ansicht. Ein Klick auf das Downloadsymbol wählt stattdessen die Kachelmitte.
 3. Wähle bei Bedarf weitere Kacheln aus. Gelb markiert deine Auswahl, Grün bereits gespeicherte Gebiete. Ein erneuter Klick hebt die Auswahl auf.
-4. Prüfe die angezeigte Datenmenge und klicke auf **Herunterladen**. Bereits gespeicherte Gebiete kannst du mit **In 3D öffnen** direkt aufrufen.
+4. Prüfe die angezeigte Datenmenge und klicke auf **Herunterladen**. Ein Klick oder Tipp auf den **grünen Würfel** öffnet eine gespeicherte Kachel sofort in 3D.
 5. Wähle **Sonnenstand** und verschiebe die Regler für Datum und Uhrzeit. Du kannst den Zeitpunkt auch direkt in der Jahreskarte auswählen.
 
 > **Tipp:** Beginne mit einer Kachel. Sie umfasst 1 km² und kann mehrere hundert MB groß sein. Über das Downloadsymbol in der 3D-Ansicht kannst du später Nachbarkacheln ergänzen, ohne die Kameraposition zu verlieren.
