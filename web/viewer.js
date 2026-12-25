@@ -2,6 +2,7 @@ import init, { anzeigen, erweitern, mitte } from './sunmap.js';
 import { lesen } from './speicher.js';
 
 const bilder = new Map();
+let bildBytes = 0;
 const groberZeiger = matchMedia('(pointer: coarse)');
 globalThis.touchgeraet = () => groberZeiger.matches;
 globalThis.neu_laden = () => window.parent.location.reload();
@@ -39,29 +40,40 @@ async function punktdaten(id,index,anzahl,start=0) {
     return new Uint8Array(await blob.slice(start*10,anzahl*10).arrayBuffer());
 }
 
-async function luftbild(key) {
+async function luftbild(key,seite) {
     const blob = await lesen(key);
-    return blob && createImageBitmap(blob).catch(() => null);
+    const optionen = seite === 500 ? {} : {resizeWidth:5*seite,resizeHeight:5*seite,resizeQuality:'low'};
+    return blob && createImageBitmap(blob,optionen).catch(() => null);
 }
 
-async function ausschnitt(id,index) {
+async function ausschnitt(id,index,seite) {
     const spalte = index % 10, zeile = Math.floor(index / 10);
-    const key = `${id}/dop/${Math.floor(spalte/5)+2*Math.floor(zeile/5)}`;
-    const quelle = bilder.get(key) ?? luftbild(key);
+    const pfad = `${id}/dop/${Math.floor(spalte/5)+2*Math.floor(zeile/5)}`;
+    const key = `${pfad}/${seite}`;
+    const bytes = (5*seite)**2*4;
+    const quelle = bilder.get(key) ?? {bitmap:luftbild(pfad,seite),bytes};
+    if (!bilder.has(key)) bildBytes += bytes;
     bilder.delete(key);
     bilder.set(key,quelle);
-    if (bilder.size > 6) {
+    const limit = groberZeiger.matches ? 50000000 : 150000000;
+    while (bildBytes > limit) {
         const alt = bilder.keys().next().value;
-        bilder.get(alt).then(bild => bild?.close());
+        const eintrag = bilder.get(alt);
+        bildBytes -= eintrag.bytes;
+        eintrag.bitmap.then(bild => bild?.close());
         bilder.delete(alt);
     }
-    const bild = await quelle;
+    const bild = await quelle.bitmap;
     if (!bild) {
-        if (bilder.get(key) === quelle) bilder.delete(key);
+        if (bilder.get(key) === quelle) {
+            bilder.delete(key);
+            bildBytes -= bytes;
+        }
         return null;
     }
-    kontext.drawImage(bild, spalte%5*500, (4-zeile%5)*500,500,500,0,0,500,500);
-    return kontext.getImageData(0,0,500,500).data;
+    const quelleSeite = bild.width / 5;
+    kontext.drawImage(bild, spalte%5*quelleSeite, (4-zeile%5)*quelleSeite,quelleSeite,quelleSeite,0,0,seite,seite);
+    return kontext.getImageData(0,0,seite,seite).data;
 }
 
 async function boden(bezug,zielX,zielY) {
@@ -84,9 +96,9 @@ async function boden(bezug,zielX,zielY) {
 
 export async function starten({id:bezug,ost,nord,lat,lon,zielX,zielY,kilometer}) {
     const hoehe = await boden(bezug,zielX,zielY);
-    globalThis.lese_teil = async (deltaOst,deltaNord,index,anzahl,start=0,mitBild=true) => {
+    globalThis.lese_teil = async (deltaOst,deltaNord,index,anzahl,start=0,bildseite=500) => {
         const id = `${ost+deltaOst}_${nord+deltaNord}`;
-        return Promise.all([punktdaten(id,index,anzahl,start),mitBild ? ausschnitt(id,index) : null]);
+        return Promise.all([punktdaten(id,index,anzahl,start),bildseite ? ausschnitt(id,index,bildseite) : null]);
     };
     await init();
     erweitern(kilometer);

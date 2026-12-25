@@ -176,14 +176,25 @@ impl Ladeziel {
         self.ctx.request_repaint();
     }
 
-    async fn laden(&self, id: usize, anzahl: usize) -> Result<Kachel, JsValue> {
+    async fn laden(&self, id: usize, anzahl: usize, seite: usize) -> Result<Kachel, JsValue> {
         let alt = self.cache.borrow().get(&id).map(|(_, teil)| teil.clone());
         let [spalte, zeile] = raster(id);
         let [km_ost, km_nord] = [spalte, zeile].map(|wert| wert.div_euclid(10));
         let index = (spalte.rem_euclid(10) + 10 * zeile.rem_euclid(10)) as usize;
-        let luftbild = alt.as_ref().and_then(|teil| teil.luftbild.clone());
+        let luftbild = alt
+            .as_ref()
+            .and_then(|teil| teil.luftbild.clone())
+            .filter(|bild| bild.len() == seite * seite * 4);
         let start = alt.as_ref().map_or(0, |teil| teil.punkte.len());
-        let antwort = lese_teil(km_ost, km_nord, index, anzahl, start, luftbild.is_none()).await?;
+        let antwort = lese_teil(
+            km_ost,
+            km_nord,
+            index,
+            anzahl,
+            start,
+            if luftbild.is_none() { seite } else { 0 },
+        )
+        .await?;
         let daten = antwort
             .get(0)
             .unchecked_into::<js_sys::Uint8Array>()
@@ -197,8 +208,14 @@ impl Ladeziel {
                 return None;
             }
             let bild = bild.unchecked_into::<js_sys::Uint8Array>();
-            (bild.length() == 500 * 500 * 4).then(|| Arc::new(bild.to_vec()))
+            (bild.length() as usize == seite * seite * 4).then(|| Arc::new(bild.to_vec()))
         });
+        if daten.is_empty() && start >= anzahl {
+            if let Some(mut teil) = alt {
+                teil.luftbild = luftbild;
+                return Ok(teil);
+            }
+        }
         let mut punkte = Vec::with_capacity(start + daten.len() / 10);
         if let Some(teil) = alt {
             punkte.extend_from_slice(&teil.punkte[..start]);
@@ -245,6 +262,12 @@ impl Ladeziel {
                 });
             }
             let aktiv: HashMap<_, _> = plan.iter().copied().collect();
+            let mobil = touchgeraet();
+            let bildseite = |ziel| match ziel {
+                0..=16384 if mobil => 125,
+                16385..=65536 if mobil => 250,
+                _ => 500,
+            };
             let bilder_pruefen = BILDER_PRUEFEN.replace(false);
             lader.cache.borrow_mut().retain(|id, (bisher, teil)| {
                 if bilder_pruefen && teil.luftbild.is_none() {
@@ -272,13 +295,21 @@ impl Ladeziel {
                 }
                 let mut fehlt = Vec::new();
                 for &(id, ziel) in &plan {
-                    let anzahl = ziel.min(grenze);
+                    let mut anzahl = ziel.min(grenze);
+                    let seite = bildseite(ziel);
                     if let Some((bisher, teil)) = lader.cache.borrow().get(&id) {
                         if teil.punkte.len() >= anzahl || teil.punkte.len() < *bisher {
-                            continue;
+                            if teil
+                                .luftbild
+                                .as_ref()
+                                .is_none_or(|bild| bild.len() == seite * seite * 4)
+                            {
+                                continue;
+                            }
+                            anzahl = *bisher;
                         }
                     }
-                    fehlt.push((id, anzahl));
+                    fehlt.push((id, anzahl, seite));
                 }
                 if fehlt.is_empty() {
                     continue;
@@ -288,9 +319,9 @@ impl Ladeziel {
                     erste_anzeige = false;
                 }
                 let mut abrufe = stream::iter(fehlt)
-                    .map(|(id, anzahl)| {
+                    .map(|(id, anzahl, seite)| {
                         let ziel = &lader;
-                        async move { (id, anzahl, ziel.laden(id, anzahl).await) }
+                        async move { (id, anzahl, ziel.laden(id, anzahl, seite).await) }
                     })
                     .buffer_unordered(4);
                 while let Some((id, anzahl, antwort)) = abrufe.next().await {
@@ -331,7 +362,7 @@ extern "C" {
         index: usize,
         anzahl: usize,
         start: usize,
-        mit_bild: bool,
+        bildseite: usize,
     ) -> Result<js_sys::Array, JsValue>;
     fn fortschritt(anteil: f64);
     fn speichere(index: usize, daten: &[u8]);
