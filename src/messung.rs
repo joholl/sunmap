@@ -178,7 +178,15 @@ impl Messung {
         ui.spacing_mut().item_spacing.y = 4.;
         ui.colored_label(
             crate::MINT,
-            format!("2 × 2 m · {} Punkte", self.punkte.len()),
+            format!(
+                "2 × 2 m · {} {}",
+                self.punkte.len(),
+                if self.punkte.len() == 1 {
+                    "Punkt"
+                } else {
+                    "Punkte"
+                }
+            ),
         );
         let winkel = self
             .neigung

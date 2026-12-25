@@ -65,7 +65,13 @@ In 3D sind nur gespeicherte Gebiete sichtbar. Prüfe die Abdeckung auf der **2D-
 
 ### Was hilft, wenn die Darstellung ruckelt?
 
-Deaktiviere unter **Darstellung** die Option **100 % Originalpunkte** und reduziere die **Qualität**. Für schnellere Sonnenberechnungen kannst du die Zahl der Detailkacheln verringern. Dadurch wird auch das Analysegebiet kleiner.
+Unter **Darstellung → Qualität** stehen drei Optionen zur Wahl:
+
+- **Auto** (Standard) passt die Punktdichte beim Bewegen an die gemessenen Bildzeiten an. Auf Mobilgeräten ist die Einstellung sparsamer. Sobald die Kamera stillsteht, verfeinert sich das Bild wieder.
+- **Manuell** hält den gewählten Qualitätsfaktor beim Bewegen und im Stand konstant. Ein kleinerer Wert entlastet die Grafikkarte.
+- **Original** zeigt alle Originalpunkte im Ausschnitt ohne Ausdünnung. Große Gebiete benötigen dabei viel Speicher.
+
+Die Qualität beeinflusst nur die Darstellung. Die Sonnenberechnung verwendet immer die vollständigen Punkte im Analysegebiet. Für schnellere Berechnungen kannst du die Zahl der Detailkacheln verringern. Dadurch wird auch das Analysegebiet kleiner.
 
 ## Datenquellen
 

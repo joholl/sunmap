@@ -366,6 +366,13 @@ impl Ausschnitt {
         );
         plan
     }
+    pub fn punkte_behalten(&mut self, vorher: &Self) {
+        for (id, anzahl) in &mut self.karte {
+            if let Ok(index) = vorher.karte.binary_search_by_key(id, |teil| teil.0) {
+                *anzahl = (*anzahl).max(vorher.karte[index].1);
+            }
+        }
+    }
     pub fn analyse_behalten(&mut self, vorher: &Self) {
         if !vorher.ids.is_empty() {
             self.ids.clone_from(&vorher.ids);
@@ -384,6 +391,20 @@ impl Ausschnitt {
         self
     }
 }
+#[test]
+fn behalten_nur_im_sichtfeld() {
+    let alt = Ausschnitt {
+        karte: vec![(1, 16384), (2, 8192), (3, 1024)],
+        ..Default::default()
+    };
+    let mut neu = Ausschnitt {
+        karte: vec![(2, 512), (3, 4096), (4, 512)],
+        ..Default::default()
+    };
+    neu.punkte_behalten(&alt);
+    assert_eq!(neu.plan(), vec![(2, 8192), (3, 4096), (4, 512)]);
+}
+
 #[test]
 fn analyse_und_kartenumfeld() {
     let ausschnitt = Ausschnitt {

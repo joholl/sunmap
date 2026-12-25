@@ -2,6 +2,8 @@ import init, { anzeigen, erweitern, mitte } from './sunmap.js';
 import { lesen } from './speicher.js';
 
 const bilder = new Map();
+const groberZeiger = matchMedia('(pointer: coarse)');
+globalThis.touchgeraet = () => groberZeiger.matches;
 const flaeche = document.createElement('canvas');
 flaeche.width = flaeche.height = 500;
 const kontext = flaeche.getContext('2d', {willReadFrequently:true});

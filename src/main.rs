@@ -1,7 +1,9 @@
 mod daten;
 mod gpu;
 mod messung;
+mod qualitaet;
 mod sonne;
+mod touch;
 #[cfg(target_arch = "wasm32")]
 mod web;
 use eframe::egui::{self, pos2, Color32, Rect, RichText, Sense, Slider, Stroke, Vec2};
@@ -117,35 +119,44 @@ impl Kamera {
         };
         (rechts * relativ.x - oben * relativ.y / self.neigung.sin()) * (faktor / feld.width())
     }
+    fn drehen(&mut self, bewegung: Vec2) {
+        self.drehung += bewegung.x * 0.006;
+        self.neigung = (self.neigung + bewegung.y * 0.006).clamp(0.12, std::f32::consts::FRAC_PI_2);
+    }
+    fn bewegen(&mut self, feld: Rect, von: egui::Pos2, nach: egui::Pos2, zoom: f32, winkel: f32) {
+        let [west, sued, ost, nord] = Self::grenzen();
+        let anker = self.boden(feld, von) * self.breite;
+        let maximum = (ost - west).max((nord - sued) * feld.aspect_ratio()) * 2.;
+        self.breite = (self.breite / zoom).clamp(6., maximum.max(6000.));
+        self.drehung += winkel;
+        self.ziel += anker - self.boden(feld, nach) * self.breite;
+        self.ziel.x = self.ziel.x.clamp(west, ost);
+        self.ziel.y = self.ziel.y.clamp(sued, nord);
+    }
     fn karte(&mut self, ui: &egui::Ui, antwort: &egui::Response) {
         let bewegung = antwort.drag_delta();
         if antwort.dragged_by(egui::PointerButton::Primary) {
-            self.drehung += bewegung.x * 0.006;
-            self.neigung =
-                (self.neigung + bewegung.y * 0.006).clamp(0.12, std::f32::consts::FRAC_PI_2)
+            self.drehen(bewegung);
         }
-        let [west, sued, ost, nord] = Self::grenzen();
         if let Some(ort) = antwort.interact_pointer_pos().or(antwort.hover_pos()) {
-            let anker = self.boden(antwort.rect, ort);
             if antwort.dragged_by(egui::PointerButton::Secondary)
                 || antwort.dragged_by(egui::PointerButton::Middle)
             {
-                self.ziel += (self.boden(antwort.rect, ort - bewegung) - anker) * self.breite;
+                self.bewegen(antwort.rect, ort - bewegung, ort, 1., 0.);
             }
             if antwort.hovered() {
                 let delta = ui.input(|eingabe| eingabe.smooth_scroll_delta.y);
-                let maximum = (ost - west).max((nord - sued) * antwort.rect.aspect_ratio()) * 2.;
-                let neu = (self.breite * (-delta * 0.004).exp()).clamp(6., maximum.max(6000.));
-                self.ziel += anker * (self.breite - neu);
-                self.breite = neu;
+                if delta != 0. {
+                    self.bewegen(antwort.rect, ort, ort, (delta * 0.004).exp(), 0.);
+                }
             }
         }
-        self.ziel.x = self.ziel.x.clamp(west, ost);
-        self.ziel.y = self.ziel.y.clamp(sued, nord);
     }
 }
 
 struct Sunmap {
+    touch: touch::Gesten,
+    mobil: bool,
     menue: bool,
     messort: Option<(egui::Pos2, Rect, Mat4)>,
     messung: Option<messung::Messung>,
@@ -158,8 +169,7 @@ struct Sunmap {
     kacheln: Option<daten::Ausschnitt>,
     gebiet_wechseln: bool,
     limit: usize,
-    qualitaet: f32,
-    original: bool,
+    qualitaet: qualitaet::Qualitaet,
     detailradius: f32,
     sichtradius: f32,
     groesse: f32,
@@ -270,7 +280,17 @@ fn bereich(
             }
         });
     });
-    let (feld, antwort) = ui.allocate_exact_size(Vec2::new(230., 22.), Sense::click_and_drag());
+    let (feld, antwort) = ui.allocate_exact_size(
+        Vec2::new(
+            230.,
+            if ui.spacing().interact_size.y >= 44. {
+                44.
+            } else {
+                22.
+            },
+        ),
+        Sense::click_and_drag(),
+    );
     let spur = feld.shrink2(Vec2::new(8., 0.));
     let ort = |wert: usize| {
         pos2(
@@ -346,7 +366,8 @@ fn bereich(
 impl Sunmap {
     fn neu(cc: &eframe::CreationContext<'_>, pfad: PathBuf) -> Self {
         let gpu = cc.wgpu_render_state.as_ref().unwrap();
-        eprintln!("Sunmap: {}", gpu.adapter.get_info().name);
+        let adapter = gpu.adapter.get_info();
+        eprintln!("Sunmap: {}", adapter.name);
         let mut grafik = gpu::Grafik::neu(&gpu.device, gpu.target_format);
         grafik.repaint = Some(cc.egui_ctx.clone());
         gpu.renderer.write().callback_resources.insert(grafik);
@@ -364,6 +385,8 @@ impl Sunmap {
         let karte = jahresbild(ctx, &tage, &proben, None);
         Self {
             menue: false,
+            touch: Default::default(),
+            mobil: false,
             lader: daten::starten(pfad, ctx.clone()),
             messort: None,
             messung: None,
@@ -375,8 +398,7 @@ impl Sunmap {
             kacheln: None,
             gebiet_wechseln: false,
             limit: 16,
-            qualitaet: 4.,
-            original: false,
+            qualitaet: qualitaet::Qualitaet::neu(adapter.device_type),
             detailradius: 500.,
             sichtradius: 0.,
             groesse: 1.,
@@ -555,7 +577,7 @@ impl Sunmap {
             ui.selectable_value(&mut filter.phase, Phase::Steigend, "Steigend");
             ui.selectable_value(&mut filter.phase, Phase::Fallend, "Fallend");
         });
-        if ui.small_button("Filter zurücksetzen").clicked() {
+        if ui.button("Filter zurücksetzen").clicked() {
             *filter = Filter::default();
         }
         if !ziehen {
@@ -579,8 +601,15 @@ impl Sunmap {
             ui.selectable_value(&mut self.farbe, Farbe::Hoehe, "Höhe");
             ui.selectable_value(&mut self.farbe, Farbe::Sonne, "Sonne");
         });
-        for (nummer, name) in MODI.iter().enumerate() {
-            ui.selectable_value(&mut self.wahl.modus, nummer, *name);
+        let modi = |ui: &mut egui::Ui| {
+            for (nummer, name) in MODI.iter().enumerate() {
+                ui.selectable_value(&mut self.wahl.modus, nummer, *name);
+            }
+        };
+        if self.mobil {
+            ui.horizontal_wrapped(modi);
+        } else {
+            ui.vertical(modi);
         }
         if !self.meldung.is_empty() {
             ui.colored_label(GOLD, &self.meldung);
@@ -590,13 +619,84 @@ impl Sunmap {
             }
         }
         ui.separator();
-        egui::ScrollArea::vertical()
-            .id_salt(self.wahl.modus)
-            .show(ui, |ui| self.einstellungen(ui));
+        if self.mobil {
+            self.einstellungen(ui);
+        } else {
+            egui::ScrollArea::vertical()
+                .id_salt(self.wahl.modus)
+                .show(ui, |ui| self.einstellungen(ui));
+        }
+    }
+
+    fn mobilmenue(&mut self, ctx: &egui::Context) -> Rect {
+        let bild = ctx.screen_rect();
+        let hoehe = if self.menue {
+            (bild.height() * 0.58).min(470.)
+        } else {
+            56.
+        };
+        let pos = bild.left_bottom() - egui::vec2(0., hoehe);
+        egui::Area::new("mobile_steuerung".into())
+            .fixed_pos(pos)
+            .movable(false)
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(ui.visuals().panel_fill)
+                    .inner_margin(6)
+                    .show(ui, |ui| {
+                        let groesse = egui::vec2(bild.width() - 12., hoehe - 12.);
+                        ui.set_min_size(groesse);
+                        ui.set_max_size(groesse);
+                        ui.spacing_mut().interact_size = egui::vec2(44., 44.);
+                        ui.spacing_mut().button_padding = egui::vec2(8., 12.);
+                        ui.spacing_mut().item_spacing = egui::vec2(5., 4.);
+                        let offen = self.menue;
+                        let status = if self.meldung.is_empty() {
+                            MODI[self.wahl.modus]
+                        } else {
+                            "Hinweis"
+                        };
+                        let titel = if offen {
+                            "Steuerung schließen".to_owned()
+                        } else {
+                            format!("{status}  ·  Steuerung")
+                        };
+                        let griff = ui.add_sized(
+                            [groesse.x, 44.],
+                            egui::Button::new(RichText::new(titel).color(MINT))
+                                .sense(Sense::click_and_drag()),
+                        );
+                        let gewischt = griff.dragged()
+                            && ui.input(|eingabe| {
+                                let delta = eingabe
+                                    .pointer
+                                    .interact_pos()
+                                    .zip(eingabe.pointer.press_origin())
+                                    .map_or(0., |(jetzt, start)| jetzt.y - start.y);
+                                if offen {
+                                    delta > 24.
+                                } else {
+                                    delta < -24.
+                                }
+                            });
+                        if griff.clicked() || gewischt {
+                            self.menue = !offen;
+                            ctx.request_repaint();
+                        }
+                        if offen {
+                            egui::ScrollArea::vertical()
+                                .id_salt("mobil")
+                                .max_height((groesse.y - 48.).max(1.))
+                                .show(ui, |ui| self.bedienung(ui));
+                        }
+                    });
+            });
+        Rect::from_min_max(bild.min, pos2(bild.right(), pos.y))
     }
 
     fn einstellungen(&mut self, ui: &mut egui::Ui) {
-        if !self.menue {
+        if !self.mobil {
             ui.allocate_ui(Vec2::new(234., 150.), |ui| {
                 ui.set_min_height(150.);
                 ui.spacing_mut().item_spacing.y = 3.;
@@ -669,7 +769,7 @@ impl Sunmap {
             if ui.button("Gesamt").clicked() {
                 let [west, sued, ost, nord] = Kamera::grenzen();
                 let format = ui.ctx().screen_rect();
-                let breite = if format.width() < 560. {
+                let breite = if self.mobil {
                     format.width()
                 } else {
                     format.width() - 256.
@@ -688,20 +788,34 @@ impl Sunmap {
         }
         let vorher = (self.limit, self.detailradius);
         ui.collapsing("Darstellung", |ui| {
-            if self.wahl.modus == 0 {
-                ui.checkbox(&mut self.original, "100 % Originalpunkte")
-                    .on_hover_text(
-                        "Alle Punkte im Ausschnitt laden. Große Gebiete benötigen viel Speicher.",
-                    );
-                ui.add_enabled_ui(!self.original, |ui| {
-                    ui.label("Qualität");
+            use qualitaet::Modus;
+            ui.label("Qualität");
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut self.qualitaet.modus, Modus::Auto, "Auto");
+                ui.selectable_value(&mut self.qualitaet.modus, Modus::Manuell, "Manuell");
+                ui.selectable_value(&mut self.qualitaet.modus, Modus::Original, "Original")
+                    .on_hover_text("100 % Originalpunkte. Große Gebiete benötigen viel Speicher.");
+            });
+            match self.qualitaet.modus {
+                Modus::Auto => {
+                    let fps = self
+                        .qualitaet
+                        .fps
+                        .map_or(String::new(), |fps| format!(" · zuletzt {fps:.0} FPS"));
+                    ui.small(format!("{:.2}×{fps}", self.qualitaet.faktor));
+                }
+                Modus::Original => {
+                    ui.small("100 % Originalpunkte");
+                }
+                Modus::Manuell => {
                     ui.add(
-                        Slider::new(&mut self.qualitaet, 2.0..=8.)
+                        Slider::new(&mut self.qualitaet.manuell, 2.0..=8.)
                             .step_by(0.25)
                             .suffix("×"),
                     );
-                });
-            } else {
+                }
+            }
+            if self.wahl.modus != 0 {
                 ui.label("Detailkacheln Sonnenanalyse");
                 ui.add(Slider::new(&mut self.limit, 1..=100));
                 ui.label("Detailradius Sonnenanalyse");
@@ -734,7 +848,7 @@ impl Sunmap {
             if ui.checkbox(&mut aktiv, "Sonstige Klassen").changed() {
                 self.wahl.filter ^= sonstige;
             }
-            if self.wahl.filter != u32::MAX && ui.small_button("Alle Klassen anzeigen").clicked() {
+            if self.wahl.filter != u32::MAX && ui.button("Alle Klassen anzeigen").clicked() {
                 self.wahl.filter = u32::MAX;
             }
         });
@@ -793,31 +907,23 @@ impl eframe::App for Sunmap {
                 Err(err) => self.meldung = err,
             }
         }
-        let schmal = ctx.screen_rect().width() < 560.;
-        if schmal {
-            egui::TopBottomPanel::top("mobile_steuerung")
-                .exact_height(42.)
-                .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        if ui
-                            .button(if self.menue { "Zurück" } else { "Menü" })
-                            .clicked()
-                        {
-                            self.menue = !self.menue;
-                        }
-                    });
-                });
-            if self.menue {
-                egui::CentralPanel::default().show(ctx, |ui| self.bedienung(ui));
-                return;
-            }
+        let format = ctx.screen_rect();
+        self.mobil = format.width() < 560.
+            || (format.height() < 560. && ctx.input(|eingabe| eingabe.has_touch_screen()));
+        #[cfg(target_arch = "wasm32")]
+        if web::touchgeraet() {
+            self.mobil = true;
+        }
+        let frei = if self.mobil {
+            self.mobilmenue(ctx)
         } else {
             self.menue = false;
             egui::SidePanel::left("steuerung")
                 .exact_width(256.)
                 .resizable(false)
                 .show(ctx, |ui| self.bedienung(ui));
-        }
+            format
+        };
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(Color32::from_rgb(9, 15, 18)))
             .show(ctx, |ui| {
@@ -825,7 +931,11 @@ impl eframe::App for Sunmap {
                     ui.available_size().max(Vec2::splat(1.)),
                     Sense::click_and_drag(),
                 );
-                self.kamera.karte(ui, &antwort);
+                let eingabe = feld.intersect(frei);
+                let beruehrung = self.touch.steuern(ctx, feld, eingabe, &mut self.kamera);
+                if !beruehrung && !self.menue {
+                    self.kamera.karte(ui, &antwort);
+                }
                 #[cfg(target_arch = "wasm32")]
                 let aktualisieren = web::aktualisieren(self.kamera.ziel);
                 #[cfg(not(target_arch = "wasm32"))]
@@ -834,10 +944,23 @@ impl eframe::App for Sunmap {
                     self.kamera.boden(feld, feld.right_top()).length() * self.kamera.breite;
                 self.sichtradius = radius;
                 let ziel = [self.kamera.ziel.x, self.kamera.ziel.y];
-                let pixel_pro_meter = feld.width() * ctx.pixels_per_point() / self.kamera.breite;
                 let matrix = self.kamera.matrix(feld);
-                let budget = daten::punktbudget(pixel_pro_meter, self.qualitaet, self.original);
-                let mut ids = daten::Ausschnitt::karte(ziel, radius, matrix, budget);
+                let budget = self.qualitaet.budget(
+                    matrix,
+                    ctx.input(|eingabe| eingabe.time),
+                    self.mobil,
+                    feld.width() / self.kamera.breite,
+                    ctx.pixels_per_point(),
+                );
+                if let Some(pause) = budget.repaint {
+                    ctx.request_repaint_after(pause);
+                }
+                let mut ids = daten::Ausschnitt::karte(ziel, radius, matrix, budget.laden);
+                if budget.bewegt {
+                    if let Some(alt) = &self.kacheln {
+                        ids.punkte_behalten(alt);
+                    }
+                }
                 if self.wahl.modus != 0 {
                     if self.wahl.modus == 2 && !self.gebiet_wechseln {
                         if let Some(alt) = &self.kacheln {
@@ -912,7 +1035,7 @@ impl eframe::App for Sunmap {
                     ],
                     gebiet: gpu::schattengebiet(&wolke),
                     licht: [0.; 4],
-                    lod: [budget, f32::from(ohne_details), self.groesse, 0.],
+                    lod: [budget.zeichnen, f32::from(ohne_details), self.groesse, 0.],
                     optionen: [
                         self.wahl.neubau as u32,
                         self.farbe.shader(self.wahl.modus, self.energie),
@@ -929,7 +1052,14 @@ impl eframe::App for Sunmap {
                         sonnen,
                     },
                 ));
-                let ort = antwort.hover_pos().map(|maus| (maus, feld, matrix));
+                let maus = self.touch.messpunkt.or_else(|| {
+                    if beruehrung || self.mobil {
+                        None
+                    } else {
+                        antwort.hover_pos()
+                    }
+                });
+                let ort = maus.map(|maus| (maus, feld, matrix));
                 #[cfg(target_arch = "wasm32")]
                 let ort = ort.filter(|_| !web::laedt());
                 let ort = ort.filter(|_| !wartet);
@@ -954,6 +1084,44 @@ impl eframe::App for Sunmap {
                 }
                 if let Some(messung) = &self.messung {
                     messung.markieren(ui.painter(), matrix, feld);
+                    if let Some(punkt) = self.touch.messpunkt.filter(|_| self.mobil && !self.menue)
+                    {
+                        let rechts = punkt.x < feld.left() + 275. && feld.width() > 560.;
+                        let links = if rechts {
+                            feld.right() - 274.
+                        } else {
+                            feld.left() + 8.
+                        };
+                        let oben =
+                            if !rechts && punkt.y < feld.top() + 205. && eingabe.height() > 465. {
+                                eingabe.bottom() - 278.
+                            } else {
+                                feld.top() + 60.
+                            };
+                        let position = pos2(links, oben);
+                        egui::Area::new("messkarte".into())
+                            .fixed_pos(position)
+                            .movable(false)
+                            .order(egui::Order::Foreground)
+                            .show(ctx, |ui| {
+                                egui::Frame::new()
+                                    .fill(Color32::from_black_alpha(222))
+                                    .inner_margin(8)
+                                    .corner_radius(6.)
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.vertical(|ui| messung.anzeigen(ui, self.werte));
+                                            if ui
+                                                .add_sized([44., 44.], egui::Button::new("×"))
+                                                .on_hover_text("Messung schließen")
+                                                .clicked()
+                                            {
+                                                self.touch.messpunkt = None;
+                                            }
+                                        });
+                                    });
+                            });
+                    }
                     if self.wahl.modus == 2
                         && !ohne_details
                         && ende == self.richtungen.len()
@@ -985,6 +1153,7 @@ impl eframe::App for Sunmap {
                 if !wartet && ende < self.richtungen.len() {
                     ctx.request_repaint();
                 }
+                let feld = eingabe;
                 if self.farbe == Farbe::Farbig && !wolke.kacheln.is_empty() {
                     let fehlt = wolke.kacheln.iter().any(|teil| teil.luftbild.is_none());
                     let mut text = if feld.width() < 300. {

@@ -26,6 +26,7 @@ struct Speicher {
 }
 struct Block {
     id: usize,
+    hoehen: [f32; 2],
     textur: Texture,
     punkte: Buffer,
     fein: bool,
@@ -37,6 +38,25 @@ struct Block {
     stunden: Buffer,
     werfen: BindGroup,
     messen: BindGroup,
+}
+impl Block {
+    fn sichtbar_bis(&self, bild: &Bild) -> u32 {
+        if self.fein || bild.lod[0] == 0. {
+            return self.anzahl;
+        }
+        let [links, unten] = crate::daten::ecke(self.id);
+        let [ost, nord, hoch, offset] = bild.kamera.map(|spalte| spalte[3]);
+        let naechste = offset
+            + ost * links
+            + nord * unten
+            + 100. * (ost.min(0.) + nord.min(0.))
+            + hoch * self.hoehen[usize::from(hoch < 0.)];
+        if naechste <= 0.005 {
+            return self.anzahl;
+        }
+        let ende = (bild.lod[0] / naechste.powi(2)).ceil() as u32;
+        self.anzahl.min(ende.saturating_add(1))
+    }
 }
 type Sicht = ([[f32; 4]; 4], [f32; 3], [f32; 4], u32, u32);
 pub struct Grafik {
@@ -397,6 +417,15 @@ impl CallbackTrait for Auftrag {
                 let zeichnen = gpu.zeichengruppe(geraet, &punkte, &stunden, &textur);
                 bloecke.push(Block {
                     id: kachel.id,
+                    hoehen: teil
+                        .iter()
+                        .fold([f32::INFINITY, f32::NEG_INFINITY], |[min, max], punkt| {
+                            [
+                                min.min(punkt[2]).min(punkt[3]),
+                                max.max(punkt[2]).max(punkt[3]),
+                            ]
+                        })
+                        .map(|wert| (wert as i32 >> 5) as f32 * 0.001),
                     textur,
                     punkte,
                     fein,
@@ -454,7 +483,7 @@ impl CallbackTrait for Auftrag {
             for index in neu_geladen {
                 let block = &speicher.bloecke[index];
                 pass.set_bind_group(0, &block.auslesen, &[]);
-                pass.dispatch_workgroups(block.anzahl.div_ceil(256), 1, 1);
+                pass.dispatch_workgroups(block.sichtbar_bis(&self.bild).div_ceil(256), 1, 1);
             }
         } else if self.sonnen.is_empty() {
             queue.write_buffer(&gpu.parameter, 0, bytemuck::bytes_of(&self.bild));

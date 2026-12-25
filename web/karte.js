@@ -18,6 +18,7 @@ const raster = new ol.source.Vector();
 const auswahl = new Map();
 const groessen = new Map();
 const symbole = [];
+const touchZiele = matchMedia('(pointer:coarse),(max-width:560px)');
 let lokal = new Set();
 let ohneBild = new Set();
 let aktiv, anker, viewer;
@@ -91,7 +92,8 @@ function zeichnen() {
         if (!nahansicht || (ansicht.getZoom()<13 && !lokal.has(id) && !auswahl.has(id))) continue;
         const [pixelX,pixelY] = karte.getPixelFromCoordinate(nachKarte([ost,nord])) ?? [-1,-1];
         const [breite,hoehe] = karte.getSize();
-        if (pixelX<17 || pixelY<17 || pixelX>breite-17 || pixelY>hoehe-17) continue;
+        const rand = touchZiele.matches ? 23 : 17;
+        if (pixelX<rand || pixelY<rand || pixelX>breite-rand || pixelY>hoehe-rand) continue;
         const taste = document.createElement('button');
         taste.className = lokal.has(id) ? 'kachel geladen' : 'kachel';
         taste.title = `${id} · ${lokal.has(id)?'Lokal gespeichert':groessen.get(id)?mb(groessen.get(id)):'Zum Download auswählen'}`;

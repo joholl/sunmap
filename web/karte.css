@@ -31,4 +31,11 @@ iframe {z-index:3;background:#101c1d}
 .kachel.geladen {background:#136a50}
 .kachel[aria-pressed=true] {background:var(--gelb);color:#182e2c;border-color:#5c480c}
 .kachel:hover:not(:disabled) {background:#fff;color:var(--dunkel)}
+@media(pointer:coarse),(max-width:560px){
+	button,nav button,button[title],.kachel {min-height:44px;min-width:44px}
+	button[title],.kachel {width:44px!important}
+	nav {top:max(6px,env(safe-area-inset-top));right:max(6px,env(safe-area-inset-right))}
+	#karte {user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+}
+@media(pointer:coarse) and (max-height:500px) and (min-width:540px){body aside {top:8px;flex-direction:row}}
 @media(max-width:720px){header {top:8px;left:8px}header strong {font-size:17px;padding:0 7px}header button {padding:0 8px}aside {right:8px;top:65px}footer {bottom:21px;font-size:10px}section {bottom:65px;padding:9px}#auswahl {flex-wrap:wrap}#auswahl div {min-width:150px}#auswahl .aktion {flex:auto}nav button {font-size:12px;padding:0 6px;min-height:32px}}
